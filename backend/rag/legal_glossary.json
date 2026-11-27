@@ -1,0 +1,326 @@
+{
+  "glossary_version": "1.0.0",
+  "domain": "Judicial Information & Case Management Systems",
+  "terms": [
+    {
+      "term": "disposed",
+      "synonyms": ["closed", "settled", "resolved", "completed", "finalized", "concluded", "adjudicated"],
+      "legal_definition": "A case that has been formally brought to an end by the court with a final judgment, dismissal, or order.",
+      "sql_mapping": {
+        "table": "cases",
+        "column": "status",
+        "operator": "=",
+        "value": "DISPOSED",
+        "sql_snippet": "cases.status = 'DISPOSED'"
+      }
+    },
+    {
+      "term": "pending",
+      "synonyms": ["active", "ongoing", "open", "unresolved", "sub judice", "lis pendens", "under trial"],
+      "legal_definition": "A case or matter that has been filed and registered but not yet finally decided or disposed of.",
+      "sql_mapping": {
+        "table": "cases",
+        "column": "status",
+        "operator": "=",
+        "value": "PENDING",
+        "sql_snippet": "cases.status = 'PENDING'"
+      }
+    },
+    {
+      "term": "adjourned",
+      "synonyms": ["postponed", "deferred", "sine die", "rescheduled"],
+      "legal_definition": "Postponement of a court session or hearing to a future specified date or indefinitely (sine die).",
+      "sql_mapping": {
+        "table": "cases",
+        "column": "status",
+        "operator": "=",
+        "value": "ADJOURNED",
+        "sql_snippet": "(cases.status = 'ADJOURNED' OR hearings.business_recorded LIKE '%adjourned%')"
+      }
+    },
+    {
+      "term": "reserved for judgment",
+      "synonyms": ["reserved", "verdict awaited", "order reserved", "cav"],
+      "legal_definition": "Hearing arguments have concluded and the court has kept the matter pending solely for pronouncement of judgment.",
+      "sql_mapping": {
+        "table": "cases",
+        "column": "status",
+        "operator": "=",
+        "value": "RESERVED_FOR_JUDGMENT",
+        "sql_snippet": "cases.status = 'RESERVED_FOR_JUDGMENT'"
+      }
+    },
+    {
+      "term": "quashed",
+      "synonyms": ["annulled", "set aside", "voided", "nullified", "struck down"],
+      "legal_definition": "To discharge, annul, or make void an FIR, lower court proceeding, or administrative notification.",
+      "sql_mapping": {
+        "table": "orders_judgments",
+        "column": "disposal_nature",
+        "operator": "=",
+        "value": "QUASHED",
+        "sql_snippet": "orders_judgments.disposal_nature = 'QUASHED'"
+      }
+    },
+    {
+      "term": "stay granted",
+      "synonyms": ["stay order", "injunction", "interim relief", "ad interim stay", "status quo"],
+      "legal_definition": "An order halting judicial proceedings or preventing an action until further orders.",
+      "sql_mapping": {
+        "table": "orders_judgments",
+        "column": "order_type",
+        "operator": "=",
+        "value": "INTERIM_STAY",
+        "sql_snippet": "orders_judgments.order_type = 'INTERIM_STAY' AND orders_judgments.relief_granted = 1"
+      }
+    },
+    {
+      "term": "bail granted",
+      "synonyms": ["anticipatory bail", "regular bail", "released on bail"],
+      "legal_definition": "Release of a defendant from custody pending criminal trial or appeal.",
+      "sql_mapping": {
+        "table": "orders_judgments",
+        "column": "order_type",
+        "operator": "=",
+        "value": "BAIL_ORDER",
+        "sql_snippet": "orders_judgments.order_type = 'BAIL_ORDER' AND orders_judgments.relief_granted = 1"
+      }
+    },
+    {
+      "term": "dismissed",
+      "synonyms": ["rejected", "disallowed", "thrown out"],
+      "legal_definition": "A court ruling terminating a petition without grant of relief.",
+      "sql_mapping": {
+        "table": "orders_judgments",
+        "column": "disposal_nature",
+        "operator": "=",
+        "value": "DISMISSED",
+        "sql_snippet": "orders_judgments.disposal_nature = 'DISMISSED'"
+      }
+    },
+    {
+      "term": "decreed",
+      "synonyms": ["decree passed", "civil judgment for plaintiff"],
+      "legal_definition": "The formal expression of an adjudication conclusively determining the rights of the parties in a civil suit.",
+      "sql_mapping": {
+        "table": "orders_judgments",
+        "column": "disposal_nature",
+        "operator": "=",
+        "value": "DECREED",
+        "sql_snippet": "orders_judgments.disposal_nature = 'DECREED'"
+      }
+    },
+    {
+      "term": "petitioner",
+      "synonyms": ["applicant", "appellant", "plaintiff", "claimant", "complainant"],
+      "legal_definition": "The party who presents a formal petition or suit to the court.",
+      "sql_mapping": {
+        "table": "parties",
+        "column": "party_type",
+        "operator": "=",
+        "value": "PETITIONER",
+        "sql_snippet": "parties.party_type = 'PETITIONER'"
+      }
+    },
+    {
+      "term": "respondent",
+      "synonyms": ["defendant", "opposite party", "non-applicant", "appellee"],
+      "legal_definition": "The party against whom a petition is filed or relief is sought.",
+      "sql_mapping": {
+        "table": "parties",
+        "column": "party_type",
+        "operator": "=",
+        "value": "RESPONDENT",
+        "sql_snippet": "parties.party_type = 'RESPONDENT'"
+      }
+    },
+    {
+      "term": "presiding judge",
+      "synonyms": ["judge", "bench", "coram", "adjudicator", "justice"],
+      "legal_definition": "The judicial officer presiding over the hearing and passing orders in the matter.",
+      "sql_mapping": {
+        "table": "judges",
+        "column": "name",
+        "join_relation": "cases.judge_id = judges.judge_id",
+        "sql_snippet": "judges.name"
+      }
+    },
+    {
+      "term": "chief justice",
+      "synonyms": ["cj", "cji", "head judge"],
+      "legal_definition": "The highest-ranking judicial officer in a high court or supreme court.",
+      "sql_mapping": {
+        "table": "judges",
+        "column": "designation",
+        "operator": "=",
+        "value": "Chief Justice",
+        "sql_snippet": "judges.designation = 'Chief Justice'"
+      }
+    },
+    {
+      "term": "advocate",
+      "synonyms": ["lawyer", "counsel", "senior counsel", "attorney", "solicitor", "pleader"],
+      "legal_definition": "The legal practitioner representing a party before the court.",
+      "sql_mapping": {
+        "table": "parties",
+        "column": "advocate_name",
+        "sql_snippet": "parties.advocate_name"
+      }
+    },
+    {
+      "term": "writ petition",
+      "synonyms": ["writ", "wp", "wp(c)", "habeas corpus", "mandamus", "certiorari"],
+      "legal_definition": "A formal written order issued by a High Court or Supreme Court commanding someone to perform or cease an act.",
+      "sql_mapping": {
+        "table": "cases",
+        "column": "case_type",
+        "operator": "=",
+        "value": "Writ Petition",
+        "sql_snippet": "cases.case_type = 'Writ Petition'"
+      }
+    },
+    {
+      "term": "criminal appeal",
+      "synonyms": ["crl appeal", "crl.a", "appeal against conviction"],
+      "legal_definition": "An appeal filed against a criminal court conviction or sentence.",
+      "sql_mapping": {
+        "table": "cases",
+        "column": "case_type",
+        "operator": "=",
+        "value": "Criminal Appeal",
+        "sql_snippet": "cases.case_type = 'Criminal Appeal'"
+      }
+    },
+    {
+      "term": "special leave petition",
+      "synonyms": ["slp", "slp(c)", "special leave"],
+      "legal_definition": "Petition filed in the Supreme Court under Article 136 of the Constitution of India seeking leave to appeal.",
+      "sql_mapping": {
+        "table": "cases",
+        "column": "case_type",
+        "operator": "=",
+        "value": "Special Leave Petition",
+        "sql_snippet": "cases.case_type = 'Special Leave Petition'"
+      }
+    },
+    {
+      "term": "bail application",
+      "synonyms": ["bail plea", "bail matter"],
+      "legal_definition": "Application requesting provisional release of an accused person awaiting trial or appeal.",
+      "sql_mapping": {
+        "table": "cases",
+        "column": "case_type",
+        "operator": "=",
+        "value": "Bail Application",
+        "sql_snippet": "cases.case_type = 'Bail Application'"
+      }
+    },
+    {
+      "term": "public interest litigation",
+      "synonyms": ["pil", "social action litigation"],
+      "legal_definition": "Litigation undertaken to secure public interest and demonstrate the necessity for justice for disadvantaged groups.",
+      "sql_mapping": {
+        "table": "cases",
+        "column": "case_type",
+        "operator": "=",
+        "value": "Public Interest Litigation",
+        "sql_snippet": "cases.case_type = 'Public Interest Litigation'"
+      }
+    },
+    {
+      "term": "section 482",
+      "synonyms": ["s.482", "crpc 482", "quashing petition"],
+      "legal_definition": "Section 482 of CrPC saving inherent powers of High Court to prevent abuse of process or secure ends of justice.",
+      "sql_mapping": {
+        "table": "acts_sections",
+        "column": "section_number",
+        "sql_snippet": "acts_sections.section_number LIKE '%482%'"
+      }
+    },
+    {
+      "term": "article 226",
+      "synonyms": ["art 226", "writ jurisdiction"],
+      "legal_definition": "Article 226 of the Constitution empowering High Courts to issue writs for enforcement of fundamental and legal rights.",
+      "sql_mapping": {
+        "table": "acts_sections",
+        "column": "section_number",
+        "sql_snippet": "acts_sections.section_number LIKE '%226%'"
+      }
+    },
+    {
+      "term": "high court",
+      "synonyms": ["hc"],
+      "legal_definition": "The principal civil and criminal court of original and appellate jurisdiction in each State.",
+      "sql_mapping": {
+        "table": "courts",
+        "column": "court_type",
+        "operator": "=",
+        "value": "High Court",
+        "sql_snippet": "courts.court_type = 'High Court'"
+      }
+    },
+    {
+      "term": "supreme court",
+      "synonyms": ["apex court", "sc"],
+      "legal_definition": "The highest court of the land.",
+      "sql_mapping": {
+        "table": "courts",
+        "column": "court_type",
+        "operator": "=",
+        "value": "Supreme Court",
+        "sql_snippet": "courts.court_type = 'Supreme Court'"
+      }
+    },
+    {
+      "term": "undertrial",
+      "synonyms": ["undertrial prisoner", "under trial", "custody", "in jail awaiting trial", "pre-trial detainee", "detention"],
+      "legal_definition": "An unconvicted accused person detained in judicial custody pending the investigation or trial of their case.",
+      "sql_mapping": {
+        "table": "cases",
+        "sql_snippet": "cases.case_type = 'Bail Application' AND cases.status = 'PENDING'"
+      }
+    },
+    {
+      "term": "section 439",
+      "synonyms": ["s.439", "crpc 439", "regular bail", "bail under 439"],
+      "legal_definition": "Section 439 of CrPC conferring special powers on High Court or Sessions Court regarding grant of bail to persons in custody.",
+      "sql_mapping": {
+        "table": "acts_sections",
+        "column": "section_number",
+        "sql_snippet": "acts_sections.section_number LIKE '%439%'"
+      }
+    },
+    {
+      "term": "section 436a",
+      "synonyms": ["s.436a", "crpc 436a", "maximum detention", "undertrial release", "half sentence"],
+      "legal_definition": "Section 436A of CrPC mandating release of undertrial prisoners who have served half the maximum period of imprisonment specified for the offense.",
+      "sql_mapping": {
+        "table": "acts_sections",
+        "column": "section_number",
+        "sql_snippet": "(acts_sections.section_number LIKE '%436A%' OR acts_sections.description LIKE '%undertrial%')"
+      }
+    },
+    {
+      "term": "adjourned sine die",
+      "synonyms": ["sine die", "postponed indefinitely", "stayed indefinitely"],
+      "legal_definition": "An adjournment of court proceedings with no appointed date for resumption.",
+      "sql_mapping": {
+        "table": "hearings",
+        "column": "business_recorded",
+        "sql_snippet": "hearings.business_recorded LIKE '%sine die%' OR hearings.business_recorded LIKE '%adjourned%'"
+      }
+    },
+    {
+      "term": "district court",
+      "synonyms": ["sessions court", "trial court", "subordinate court", "lower court", "district magistrate"],
+      "legal_definition": "The principal court of original civil and criminal jurisdiction in each judicial district.",
+      "sql_mapping": {
+        "table": "courts",
+        "column": "court_type",
+        "operator": "=",
+        "value": "District Court",
+        "sql_snippet": "courts.court_type = 'District Court'"
+      }
+    }
+  ]
+}
