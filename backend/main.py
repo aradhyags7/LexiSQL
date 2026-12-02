@@ -30,6 +30,7 @@ async def lifespan(app: FastAPI):
     if not os.path.exists(db_path):
         from database.seed_data import init_database
         init_database()
+    executor.ensure_views_and_triggers()
     yield
 
 
@@ -59,6 +60,26 @@ class QueryRequest(BaseModel):
 
 class DirectSQLRequest(BaseModel):
     sql: str = Field(..., min_length=5, description="Direct SQL query to execute")
+
+
+class OralOrderIngestRequest(BaseModel):
+    case_number: str
+    order_type: str
+    disposal_nature: str
+    verdict_summary: str
+    relief_granted: int = 1
+
+
+@app.post("/api/stenography/ingest")
+def ingest_oral_order(req: OralOrderIngestRequest):
+    """Ingests a spoken oral order into SQLite using an explicit ACID transaction + Trigger."""
+    return executor.ingest_oral_order_acid(
+        case_number=req.case_number,
+        order_type=req.order_type,
+        disposal_nature=req.disposal_nature,
+        verdict_summary=req.verdict_summary,
+        relief_granted=req.relief_granted,
+    )
 
 
 # ── Endpoints ──
@@ -145,7 +166,8 @@ async def process_legal_query(req: QueryRequest):
         "generation": {
             "engine_used": gen_res["engine_used"],
             "generation_time_ms": gen_res["generation_time_ms"],
-            "prompt_tokens_est": gen_res["prompt_tokens_est"]
+            "prompt_tokens_est": gen_res["prompt_tokens_est"],
+            "relational_algebra": gen_res.get("relational_algebra", "")
         },
         "execution": {
             "execution_time_ms": exec_res["execution_time_ms"],

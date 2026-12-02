@@ -1,0 +1,205 @@
+/* ==========================================================================
+   LexiSQL Design Tokens — Single Source of Truth
+   Calm, clean, high-contrast legal-tech / developer tool aesthetic
+   ========================================================================== */
+
+:root {
+  /* Typography */
+  --font-sans: 'Inter', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Type Scale */
+  --text-xs: 0.75rem;      /* 12px */
+  --text-sm: 0.875rem;     /* 14px */
+  --text-base: 0.9375rem;  /* 15px */
+  --text-md: 1rem;         /* 16px */
+  --text-lg: 1.25rem;      /* 20px */
+  --text-xl: 1.5rem;       /* 24px */
+  --text-2xl: 2rem;        /* 32px */
+
+  /* Spacing (8px grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+
+  /* Layout */
+  --container-max: 1280px;
+  --header-height: 64px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --duration-slow: 250ms;
+
+  /* Z-index */
+  --z-sticky: 40;
+  --z-dropdown: 50;
+  --z-modal: 60;
+  --z-toast: 70;
+  --z-tooltip: 80;
+}
+
+/* ── Light Theme (Default) ── */
+:root,
+[data-theme='light'] {
+  --bg: #F7F8FA;
+  --surface: #FFFFFF;
+  --surface-2: #F1F3F6;
+  --surface-hover: #F9FAFB;
+  --header-bg: rgba(255, 255, 255, 0.85);
+  --border: #E4E7EC;
+  --border-strong: #D0D5DD;
+
+  --text: #101828;
+  --text-muted: #475467;
+  --text-subtle: #667085;
+  --text-on-primary: #FFFFFF;
+
+  --primary: #4F46E5;
+  --primary-hover: #4338CA;
+  --primary-soft: #EEF2FF;
+  --primary-border: rgba(79, 70, 229, 0.22);
+
+  --success: #12B76A;
+  --success-text: #067647;
+  --success-soft: #ECFDF3;
+  --success-border: #ABEFC6;
+
+  --warning: #F79009;
+  --warning-text: #B54708;
+  --warning-soft: #FFFAEB;
+  --warning-border: #FEDF89;
+
+  --danger: #F04438;
+  --danger-text: #B42318;
+  --danger-soft: #FEF3F2;
+  --danger-border: #FECDCA;
+
+  --info: #2E90FA;
+  --info-text: #175CD3;
+  --info-soft: #EFF8FF;
+  --info-border: #B2DDFF;
+
+  /* Category soft accents */
+  --cat-filters-bg: #EEF2FF;
+  --cat-filters-text: #3730A3;
+  --cat-dates-bg: #EFF8FF;
+  --cat-dates-text: #175CD3;
+  --cat-joins-bg: #ECFDF3;
+  --cat-joins-text: #067647;
+  --cat-agg-bg: #FDF4FF;
+  --cat-agg-text: #86198F;
+  --cat-hr-bg: #FEF3F2;
+  --cat-hr-text: #B42318;
+
+  /* Code block (always crisp dark surface for SQL readability) */
+  --code-bg: #0F172A;
+  --code-header-bg: #1E293B;
+  --code-border: #1E293B;
+  --code-text: #E2E8F0;
+  --code-muted: #64748B;
+  --code-keyword: #818CF8;
+  --code-string: #34D399;
+  --code-number: #FBBF24;
+  --code-operator: #94A3B8;
+
+  /* Shadows */
+  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.08), 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-md: 0 4px 12px -2px rgba(16, 24, 40, 0.08), 0 2px 4px -2px rgba(16, 24, 40, 0.04);
+  --shadow-lg: 0 12px 24px -4px rgba(16, 24, 40, 0.1), 0 4px 8px -2px rgba(16, 24, 40, 0.05);
+  --focus-ring: 0 0 0 3px rgba(79, 70, 229, 0.22);
+
+  /* Chart tokens */
+  --chart-grid: #E4E7EC;
+  --chart-baseline: #94A3B8;
+  --chart-proposed: #4F46E5;
+  --chart-delta: #12B76A;
+}
+
+/* ── Dark Theme (Rich Obsidian Slate, WCAG AA Contrast) ── */
+[data-theme='dark'] {
+  --bg: #0B0F19;
+  --surface: #121826;
+  --surface-2: #1A2233;
+  --surface-hover: #20293D;
+  --header-bg: rgba(11, 15, 25, 0.85);
+  --border: #263045;
+  --border-strong: #34425E;
+
+  --text: #F2F4F7;
+  --text-muted: #B6BFCC;
+  --text-subtle: #8792A6;
+  --text-on-primary: #0B0F19;
+
+  --primary: #818CF8;
+  --primary-hover: #A5B4FC;
+  --primary-soft: rgba(129, 140, 248, 0.14);
+  --primary-border: rgba(129, 140, 248, 0.32);
+
+  --success: #32D583;
+  --success-text: #6CE9A6;
+  --success-soft: rgba(18, 183, 106, 0.14);
+  --success-border: rgba(50, 213, 131, 0.3);
+
+  --warning: #FDB022;
+  --warning-text: #FEC84B;
+  --warning-soft: rgba(247, 144, 9, 0.14);
+  --warning-border: rgba(253, 176, 34, 0.3);
+
+  --danger: #F97066;
+  --danger-text: #FDA29B;
+  --danger-soft: rgba(240, 68, 56, 0.14);
+  --danger-border: rgba(249, 112, 102, 0.3);
+
+  --info: #53B1FD;
+  --info-text: #84CAFF;
+  --info-soft: rgba(46, 144, 250, 0.14);
+  --info-border: rgba(83, 177, 253, 0.3);
+
+  /* Category soft accents */
+  --cat-filters-bg: rgba(129, 140, 248, 0.15);
+  --cat-filters-text: #C7D2FE;
+  --cat-dates-bg: rgba(83, 177, 253, 0.15);
+  --cat-dates-text: #B2DDFF;
+  --cat-joins-bg: rgba(50, 213, 131, 0.15);
+  --cat-joins-text: #A6F4C5;
+  --cat-agg-bg: rgba(232, 121, 249, 0.15);
+  --cat-agg-text: #F5D0FE;
+  --cat-hr-bg: rgba(249, 112, 102, 0.15);
+  --cat-hr-text: #FECDC9;
+
+  --code-bg: #080B12;
+  --code-header-bg: #111726;
+  --code-border: #263045;
+  --code-text: #F2F4F7;
+  --code-muted: #64748B;
+  --code-keyword: #A5B4FC;
+  --code-string: #6CE9A6;
+  --code-number: #FCD34D;
+  --code-operator: #94A3B8;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-md: 0 8px 20px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --shadow-lg: 0 16px 32px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --focus-ring: 0 0 0 3px rgba(129, 140, 248, 0.28);
+
+  --chart-grid: #263045;
+  --chart-baseline: #64748B;
+  --chart-proposed: #818CF8;
+  --chart-delta: #32D583;
+}

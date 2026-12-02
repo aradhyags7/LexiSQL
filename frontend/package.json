@@ -10,9 +10,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "framer-motion": "^14.14.0",
     "lucide-react": "^1.40.0",
     "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react-dom": "^19.2.8",
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",

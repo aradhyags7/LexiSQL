@@ -102,3 +102,44 @@ CREATE INDEX IF NOT EXISTS idx_orders_case ON orders_judgments(case_id);
 CREATE INDEX IF NOT EXISTS idx_orders_date ON orders_judgments(order_date);
 CREATE INDEX IF NOT EXISTS idx_orders_disposal ON orders_judgments(disposal_nature);
 CREATE INDEX IF NOT EXISTS idx_acts_case ON acts_sections(case_id);
+
+-- ── View Level (Three-Schema Architecture / Data Abstraction) ──
+CREATE VIEW IF NOT EXISTS v_undertrial_bail_pendency AS
+SELECT c.case_number, c.case_type, c.filing_date, c.status, ct.name AS court_name, j.name AS judge_name
+FROM cases c
+JOIN courts ct ON c.court_id = ct.court_id
+LEFT JOIN judges j ON c.judge_id = j.judge_id
+WHERE c.case_type = 'Bail Application' AND c.status = 'PENDING';
+
+CREATE VIEW IF NOT EXISTS v_court_backlog_summary AS
+SELECT ct.court_id, ct.name AS court_name, ct.court_type,
+       COUNT(c.case_id) AS total_cases,
+       SUM(CASE WHEN c.status = 'PENDING' THEN 1 ELSE 0 END) AS pending_cases,
+       SUM(CASE WHEN c.status = 'DISPOSED' THEN 1 ELSE 0 END) AS disposed_cases
+FROM courts ct
+LEFT JOIN cases c ON ct.court_id = c.court_id
+GROUP BY ct.court_id, ct.name, ct.court_type;
+
+-- ── Audit Log & Trigger (Advanced SQL / PL-SQL Equivalent) ──
+CREATE TABLE IF NOT EXISTS order_audit_log (
+    audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id INTEGER NOT NULL,
+    order_id INTEGER NOT NULL,
+    action_taken TEXT NOT NULL,
+    logged_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_after_order_insert
+AFTER INSERT ON orders_judgments
+BEGIN
+    UPDATE cases
+    SET status = CASE
+        WHEN NEW.order_type IN ('FINAL_JUDGMENT', 'BAIL_ORDER') THEN 'DISPOSED'
+        WHEN NEW.order_type = 'ADJOURNMENT' THEN 'ADJOURNED'
+        ELSE status
+    END
+    WHERE case_id = NEW.case_id;
+
+    INSERT INTO order_audit_log (case_id, order_id, action_taken)
+    VALUES (NEW.case_id, NEW.order_id, 'TRIGGER: Auto-synced case status for ' || NEW.order_type);
+END;

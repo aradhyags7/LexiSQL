@@ -144,6 +144,130 @@ class DBExecutor:
             if conn:
                 conn.close()
 
+    def ensure_views_and_triggers(self):
+        """Ensures Views, Audit Log table, and Triggers from schema.sql exist in the live DB."""
+        conn = None
+        try:
+            conn = self.get_connection()
+            conn.executescript("""
+                CREATE VIEW IF NOT EXISTS v_undertrial_bail_pendency AS
+                SELECT c.case_number, c.case_type, c.filing_date, c.status, ct.name AS court_name, j.name AS judge_name
+                FROM cases c
+                JOIN courts ct ON c.court_id = ct.court_id
+                LEFT JOIN judges j ON c.judge_id = j.judge_id
+                WHERE c.case_type = 'Bail Application' AND c.status = 'PENDING';
+
+                CREATE VIEW IF NOT EXISTS v_court_backlog_summary AS
+                SELECT ct.court_id, ct.name AS court_name, ct.court_type,
+                       COUNT(c.case_id) AS total_cases,
+                       SUM(CASE WHEN c.status = 'PENDING' THEN 1 ELSE 0 END) AS pending_cases,
+                       SUM(CASE WHEN c.status = 'DISPOSED' THEN 1 ELSE 0 END) AS disposed_cases
+                FROM courts ct
+                LEFT JOIN cases c ON ct.court_id = c.court_id
+                GROUP BY ct.court_id, ct.name, ct.court_type;
+
+                CREATE TABLE IF NOT EXISTS order_audit_log (
+                    audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    case_id INTEGER NOT NULL,
+                    order_id INTEGER NOT NULL,
+                    action_taken TEXT NOT NULL,
+                    logged_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TRIGGER IF NOT EXISTS trg_after_order_insert
+                AFTER INSERT ON orders_judgments
+                BEGIN
+                    UPDATE cases
+                    SET status = CASE
+                        WHEN NEW.order_type IN ('FINAL_JUDGMENT', 'BAIL_ORDER') THEN 'DISPOSED'
+                        WHEN NEW.order_type = 'ADJOURNMENT' THEN 'ADJOURNED'
+                        ELSE status
+                    END
+                    WHERE case_id = NEW.case_id;
+
+                    INSERT INTO order_audit_log (case_id, order_id, action_taken)
+                    VALUES (NEW.case_id, NEW.order_id, 'TRIGGER: Auto-synced case status for ' || NEW.order_type);
+                END;
+            """)
+            conn.commit()
+        finally:
+            if conn:
+                conn.close()
+
+    def ingest_oral_order_acid(
+        self,
+        case_number: str,
+        order_type: str,
+        disposal_nature: str,
+        verdict_summary: str,
+        relief_granted: int = 1
+    ) -> Dict[str, Any]:
+        """
+        Executes an explicit ACID transaction (BEGIN IMMEDIATE -> INSERT -> Trigger -> COMMIT / ROLLBACK)
+        for oral order ingestion from AI Court Stenography.
+        """
+        conn = None
+        try:
+            self.ensure_views_and_triggers()
+            conn = self.get_connection()
+            conn.isolation_level = None  # Explicit TCL control
+            cur = conn.cursor()
+            cur.execute("PRAGMA foreign_keys = ON;")
+            cur.execute("BEGIN IMMEDIATE;")
+
+            cur.execute("SELECT case_id, judge_id, status FROM cases WHERE case_number = ?", (case_number,))
+            row = cur.fetchone()
+            if not row:
+                cur.execute("ROLLBACK;")
+                return {
+                    "success": False,
+                    "transaction_state": "ABORTED (ROLLED_BACK)",
+                    "error": f"Case '{case_number}' not found. Atomicity preserved via ROLLBACK."
+                }
+
+            case_id = row["case_id"]
+            judge_id = row["judge_id"] or 1
+
+            cur.execute(
+                """
+                INSERT INTO orders_judgments (case_id, judge_id, order_date, order_type, disposal_nature, verdict_summary, relief_granted)
+                VALUES (?, ?, date('now'), ?, ?, ?, ?)
+                """,
+                (case_id, judge_id, order_type, disposal_nature, verdict_summary, relief_granted)
+            )
+            order_id = cur.lastrowid
+
+            cur.execute("SELECT status FROM cases WHERE case_id = ?", (case_id,))
+            updated_status = cur.fetchone()["status"]
+
+            cur.execute("SELECT action_taken, logged_at FROM order_audit_log WHERE order_id = ? ORDER BY audit_id DESC LIMIT 1", (order_id,))
+            audit = cur.fetchone()
+
+            cur.execute("COMMIT;")
+            return {
+                "success": True,
+                "transaction_state": "COMMITTED",
+                "case_number": case_number,
+                "order_id": order_id,
+                "updated_case_status": updated_status,
+                "trigger_log": audit["action_taken"] if audit else "Trigger executed",
+                "acid_properties": ["Atomicity (BEGIN/COMMIT)", "Consistency (FK + Trigger)", "Isolation (IMMEDIATE lock)", "Durability (SQLite WAL/Disk)"]
+            }
+        except Exception as e:
+            if conn:
+                try:
+                    conn.execute("ROLLBACK;")
+                except Exception:
+                    pass
+            return {
+                "success": False,
+                "transaction_state": "ABORTED (ROLLED_BACK)",
+                "error": str(e)
+            }
+        finally:
+            if conn:
+                conn.close()
+
 
 # Singleton executor
 executor = DBExecutor()

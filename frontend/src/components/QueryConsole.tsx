@@ -1,5 +1,16 @@
-import React, { useState, useRef } from 'react';
-import { Send, BookOpen, Zap, History, Terminal, Mic, MicOff } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { motion } from 'framer-motion';
+import {
+  Play,
+  Mic,
+  MicOff,
+  Clock,
+  ArrowRight,
+  Zap,
+  Info,
+} from 'lucide-react';
+import { Button, Card, Chip, Select, Switch, Tooltip } from './ui';
+import { useToast } from './ui';
 
 interface QueryConsoleProps {
   question: string;
@@ -14,6 +25,15 @@ interface QueryConsoleProps {
   queryHistory?: string[];
 }
 
+function getCategoryStyle(category: string): { bg: string; color: string } {
+  const c = category.toLowerCase();
+  if (c.includes('filter')) return { bg: 'var(--cat-filters-bg)', color: 'var(--cat-filters-text)' };
+  if (c.includes('date')) return { bg: 'var(--cat-dates-bg)', color: 'var(--cat-dates-text)' };
+  if (c.includes('join')) return { bg: 'var(--cat-joins-bg)', color: 'var(--cat-joins-text)' };
+  if (c.includes('agg')) return { bg: 'var(--cat-agg-bg)', color: 'var(--cat-agg-text)' };
+  return { bg: 'var(--cat-hr-bg)', color: 'var(--cat-hr-text)' };
+}
+
 export const QueryConsole: React.FC<QueryConsoleProps> = ({
   question,
   setQuestion,
@@ -26,15 +46,26 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
   sampleCategories,
   queryHistory = [],
 }) => {
+  const { showToast } = useToast();
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [isListening, setIsListening] = useState(false);
+  const [hoveredTemplate, setHoveredTemplate] = useState<number | null>(null);
   const recognitionRef = useRef<any>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Auto-grow textarea
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 88), 220)}px`;
+  }, [question]);
 
   const toggleVoice = () => {
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      alert('Speech Recognition is not supported in this browser. Please use Google Chrome or Microsoft Edge.');
+      showToast('Speech recognition requires Chrome or Edge', 'error');
       return;
     }
 
@@ -50,10 +81,7 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
       recognition.continuous = false;
       recognition.interimResults = true;
 
-      recognition.onstart = () => {
-        setIsListening(true);
-      };
-
+      recognition.onstart = () => setIsListening(true);
       recognition.onresult = (event: any) => {
         let finalTranscript = '';
         for (let i = event.resultIndex; i < event.results.length; ++i) {
@@ -65,25 +93,18 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
           setQuestion(finalTranscript.trim());
         }
       };
-
-      recognition.onerror = () => {
-        setIsListening(false);
-      };
-
-      recognition.onend = () => {
-        setIsListening(false);
-      };
+      recognition.onerror = () => setIsListening(false);
+      recognition.onend = () => setIsListening(false);
 
       recognitionRef.current = recognition;
       recognition.start();
-    } catch (e) {
-      console.error('Speech recognition error:', e);
+    } catch {
       setIsListening(false);
     }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || !e.shiftKey)) {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (!loading && question.trim()) {
         onExecute();
@@ -102,47 +123,24 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
         }));
 
   return (
-    <div className="glass-panel">
-      {/* Console Section Header */}
-      <div className="section-header">
-        <div className="section-title">
-          <Terminal size={22} strokeWidth={2.4} />
-          <div>
-            <div>NATURAL LANGUAGE QUERY INTERFACE</div>
-            <div className="tech-label" style={{ marginTop: '2px' }}>
-              INPUT SPEC // PLAIN ENGLISH &bull; RETRIEVAL // SCHEMA + GLOSSARY RAG
-            </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
+      {/* Hero Input Card */}
+      <Card>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <label htmlFor="nl-query-input" style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text)' }}>
+              Natural language inquiry
+            </label>
+            <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-subtle)' }}>
+              {question.length} chars
+            </span>
           </div>
-        </div>
 
-        {/* 3D Tactile Toggle Switch */}
-        <div className="toggle-wrapper" title="Compare Proposed Legal Glossary RAG vs Baseline Schema-Only">
-          <label className="switch-label">
-            <input
-              type="checkbox"
-              checked={useGlossary}
-              onChange={(e) => setUseGlossary(e.target.checked)}
-              style={{ display: 'none' }}
-            />
-            <div className={`switch-track-3d ${useGlossary ? 'active' : ''}`}>
-              <div className="switch-thumb-3d"></div>
-            </div>
-            <span style={{ fontFamily: 'var(--font-tech)', fontSize: '0.84rem', fontWeight: 800, textTransform: 'uppercase' }}>
-              GLOSSARY GROUNDING:
-            </span>
-            <span className={`tag-badge ${useGlossary ? 'glossary-on' : 'glossary-off'}`}>
-              {useGlossary ? 'ACTIVE // PROPOSED RAG' : 'DISABLED // SCHEMA ONLY'}
-            </span>
-          </label>
-        </div>
-      </div>
-
-      <div className="query-box-container">
-        {/* 3D Query Input Shell */}
-        <div className="query-input-shell-3d">
           <textarea
+            id="nl-query-input"
+            ref={textareaRef}
             className="query-textarea"
-            placeholder="Query cases, presiding judges, bail orders, or hearing dates in natural language... e.g. 'Show all disposed cases' or 'Find writ petitions in Delhi High Court'"
+            placeholder="Ask anything about court cases, e.g. 'Show all disposed cases filed in 2023'"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -150,138 +148,238 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
             rows={3}
           />
 
-          <div className="query-input-footer">
-            <div className="query-hints-left">
-              <div className="engine-select-box">
-                <span>ENGINE:</span>
-                <select
-                  className="glass-select-3d"
-                  value={modelChoice}
-                  onChange={(e) => setModelChoice(e.target.value)}
-                >
-                  <option value="auto">AUTO // KNOWLEDGE ENGINE + LOCAL LLM</option>
-                  <option value="heuristic">DETERMINISTIC // KNOWLEDGE-GROUNDED RULE ENGINE</option>
-                  <option value="ollama">LOCAL LLM // OLLAMA (LLAMA-3)</option>
-                </select>
-              </div>
+          {/* Toolbar */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap',
+              paddingTop: '4px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+              <Select
+                value={modelChoice}
+                onChange={(e) => setModelChoice(e.target.value)}
+                aria-label="SQL generation engine"
+              >
+                <option value="auto">Auto (RAG + LLM / Heuristic)</option>
+                <option value="heuristic">Deterministic Knowledge Engine</option>
+                <option value="ollama">Local LLM (Ollama)</option>
+              </Select>
 
-              <div className="kbd-shortcut">
-                EXECUTE // <kbd>CTRL</kbd> + <kbd>ENTER</kbd>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Switch
+                  id="glossary-rag-switch"
+                  checked={useGlossary}
+                  onChange={setUseGlossary}
+                  label="Glossary grounding"
+                />
+                <Tooltip content="Retrieval-Augmented Generation (RAG): injects legal domain definitions (e.g. 'disposed', 'undertrial', 'quashed') into SQL synthesis.">
+                  <span style={{ color: 'var(--text-subtle)', display: 'inline-flex', cursor: 'help' }} tabIndex={0}>
+                    <Info size={15} strokeWidth={1.75} />
+                  </span>
+                </Tooltip>
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <Button
                 type="button"
-                className={`btn-secondary ${isListening ? 'listening-pulse' : ''}`}
+                variant={isListening ? 'danger' : 'secondary'}
                 onClick={toggleVoice}
-                title={isListening ? 'Listening... click to stop' : 'Dictate query using voice'}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  background: isListening ? 'rgba(239, 68, 68, 0.2)' : undefined,
-                  borderColor: isListening ? 'var(--porsche-red)' : undefined,
-                  color: isListening ? 'var(--porsche-red)' : undefined,
-                }}
+                aria-label={isListening ? 'Stop voice dictation' : 'Start voice dictation'}
               >
-                {isListening ? <MicOff size={15} /> : <Mic size={15} />}
-                <span>{isListening ? 'LISTENING...' : 'VOICE'}</span>
-              </button>
+                {isListening ? <MicOff size={17} strokeWidth={1.75} /> : <Mic size={17} strokeWidth={1.75} />}
+                <span>{isListening ? 'Listening...' : 'Voice'}</span>
+              </Button>
 
-              <button
-                className="btn-primary"
+              <Button
+                type="button"
+                variant="primary"
                 onClick={onExecute}
                 disabled={loading || !question.trim()}
               >
                 {loading ? (
                   <>
-                    <Zap size={15} className="spinner" />
-                    <span>SYNTHESIZING...</span>
+                    <Zap size={17} strokeWidth={1.75} className="spin" />
+                    <span>Running...</span>
                   </>
                 ) : (
                   <>
-                    <Send size={15} />
-                    <span>EXECUTE QUERY</span>
+                    <Play size={16} strokeWidth={1.75} />
+                    <span>Run query</span>
+                    <span
+                      className="kbd-hint"
+                      style={{
+                        background: 'rgba(255,255,255,0.18)',
+                        borderColor: 'rgba(255,255,255,0.25)',
+                        color: 'inherit',
+                        marginLeft: '2px',
+                      }}
+                    >
+                      Ctrl + Enter
+                    </span>
                   </>
                 )}
-              </button>
+              </Button>
             </div>
           </div>
-        </div>
 
-        {/* Query History Recall */}
-        {queryHistory.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '4px', fontFamily: 'var(--font-mono)', fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 800, textTransform: 'uppercase' }}>
-              <History size={13} />
-              RECENT //
-            </span>
-            {queryHistory.map((h, i) => (
-              <button
-                key={i}
-                className="btn-secondary"
-                style={{ padding: '3px 10px', fontSize: '0.75rem', borderRadius: 'var(--radius-xs)' }}
-                onClick={() => setQuestion(h)}
+          {/* Recent Queries */}
+          {queryHistory.length > 0 && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                flexWrap: 'wrap',
+                paddingTop: '10px',
+                borderTop: '1px solid var(--border)',
+              }}
+            >
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  fontSize: 'var(--text-xs)',
+                  color: 'var(--text-subtle)',
+                  fontWeight: 500,
+                }}
               >
-                {h.length > 40 ? `${h.substring(0, 40)}...` : h}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* 3D Prompt Chips */}
-        <div className="sample-prompts-tray">
-          <div className="prompt-tray-header">
-            <div className="prompt-tray-title">
-              <BookOpen size={16} />
-              <span>BENCHMARK TEMPLATES</span>
-              <span className="tech-label" style={{ marginLeft: '8px' }}>
-                // CLICK TO LOAD
+                <Clock size={13} strokeWidth={1.75} />
+                Recent:
               </span>
-            </div>
-
-            {/* Category Filter Pills */}
-            <div style={{ display: 'flex', gap: '4px', background: 'var(--bg-canvas-subtle)', padding: '3px', borderRadius: 'var(--radius-xs)', border: '1px solid var(--border-glass)' }}>
-              {categoriesList.map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setSelectedCategory(cat)}
-                  style={{
-                    background: selectedCategory === cat ? 'var(--btn-primary-gradient)' : 'transparent',
-                    color: selectedCategory === cat ? 'var(--btn-primary-text)' : 'var(--text-secondary)',
-                    border: 'none',
-                    padding: '4px 10px',
-                    borderRadius: 'var(--radius-xs)',
-                    fontFamily: 'var(--font-tech)',
-                    fontSize: '0.75rem',
-                    fontWeight: 800,
-                    textTransform: 'uppercase',
-                    cursor: 'pointer',
-                    boxShadow: selectedCategory === cat ? '0 1px 3px rgba(0,0,0,0.2)' : 'none',
-                    transition: 'var(--transition)',
-                  }}
-                >
-                  {cat}
-                </button>
+              {queryHistory.map((h, i) => (
+                <Chip key={i} clickable onClick={() => setQuestion(h)}>
+                  {h.length > 44 ? `${h.slice(0, 44)}...` : h}
+                </Chip>
               ))}
             </div>
+          )}
+        </div>
+      </Card>
+
+      {/* Benchmark Templates Section */}
+      {sampleCategories.length > 0 && (
+        <section className="section-block">
+          <div className="section-heading-row">
+            <div>
+              <h2 className="section-heading" style={{ fontSize: 'var(--text-md)' }}>
+                Benchmark templates
+              </h2>
+              <p className="section-caption">Click any template to load it into the query editor</p>
+            </div>
+
+            {/* Category Pill Tabs */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }} role="tablist" aria-label="Template categories">
+              {categoriesList.map((cat) => {
+                const active = selectedCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setSelectedCategory(cat)}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: 'var(--radius-full)',
+                      border: '1px solid',
+                      borderColor: active ? 'var(--primary)' : 'var(--border)',
+                      background: active ? 'var(--primary-soft)' : 'var(--surface)',
+                      color: active ? 'var(--primary)' : 'var(--text-muted)',
+                      fontSize: 'var(--text-xs)',
+                      fontWeight: active ? 600 : 500,
+                      cursor: 'pointer',
+                      transition: 'all 150ms ease-out',
+                    }}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="prompt-chips-grid">
-            {displayedQueries.map((item, idx) => (
-              <button
-                key={idx}
-                className="prompt-chip-3d"
-                onClick={() => setQuestion(item.query)}
-              >
-                <span className="chip-cat">{item.cat}</span>
-                <span>{item.query}</span>
-              </button>
-            ))}
+          {/* Responsive Cards Grid */}
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+              gap: '12px',
+            }}
+          >
+            {displayedQueries.map((item, idx) => {
+              const catColors = getCategoryStyle(item.cat);
+              const isHover = hoveredTemplate === idx;
+              return (
+                <motion.button
+                  key={`${item.cat}-${idx}`}
+                  type="button"
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.99 }}
+                  onMouseEnter={() => setHoveredTemplate(idx)}
+                  onMouseLeave={() => setHoveredTemplate(null)}
+                  onClick={() => setQuestion(item.query)}
+                  style={{
+                    textAlign: 'left',
+                    background: 'var(--surface)',
+                    border: '1px solid',
+                    borderColor: isHover ? 'var(--primary-border)' : 'var(--border)',
+                    borderRadius: 'var(--radius-md)',
+                    padding: '14px 16px',
+                    boxShadow: isHover ? 'var(--shadow-md)' : 'var(--shadow-xs)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                    transition: 'border-color 150ms ease-out, box-shadow 150ms ease-out',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                    <span
+                      style={{
+                        background: catColors.bg,
+                        color: catColors.color,
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        letterSpacing: '0.04em',
+                        textTransform: 'uppercase',
+                        padding: '2px 8px',
+                        borderRadius: 'var(--radius-full)',
+                      }}
+                    >
+                      {item.cat}
+                    </span>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        fontSize: '12px',
+                        fontWeight: 500,
+                        color: 'var(--primary)',
+                        opacity: isHover ? 1 : 0,
+                        transition: 'opacity 150ms ease-out',
+                      }}
+                    >
+                      Use this <ArrowRight size={13} />
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text)', fontWeight: 500, lineHeight: 1.45 }}>
+                    {item.query}
+                  </div>
+                </motion.button>
+              );
+            })}
           </div>
-        </div>
-      </div>
+        </section>
+      )}
     </div>
   );
 };

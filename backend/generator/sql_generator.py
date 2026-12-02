@@ -229,6 +229,58 @@ class SQLGenerator:
         year_match = re.search(r'\b(202[0-5])\b', q)
         year = year_match.group(1) if year_match else None
 
+        # ── 0. Complex Multi-Table Joins, HAVING & Relational Algebra Set Ops ──
+        if "union" in q or "combine" in q:
+            return """SELECT c.case_number, c.case_type, c.filing_date, 'INTERIM_STAY' AS category
+FROM cases c
+JOIN orders_judgments o ON c.case_id = o.case_id
+WHERE o.order_type = 'INTERIM_STAY'
+UNION
+SELECT c.case_number, c.case_type, c.filing_date, 'QUASHED' AS category
+FROM cases c
+JOIN orders_judgments o ON c.case_id = o.case_id
+WHERE o.disposal_nature = 'QUASHED'
+ORDER BY filing_date DESC
+LIMIT 20"""
+
+        if "intersect" in q or ("both" in q and ("hearing" in q or "order" in q)):
+            return """SELECT c.case_id, c.case_number, c.case_type, c.status
+FROM cases c
+JOIN hearings h ON c.case_id = h.case_id
+INTERSECT
+SELECT c.case_id, c.case_number, c.case_type, c.status
+FROM cases c
+JOIN orders_judgments o ON c.case_id = o.case_id
+WHERE o.relief_granted = 1
+LIMIT 20"""
+
+        if ("without" in q or "no " in q or "except" in q or "difference" in q) and ("order" in q or "hearing" in q):
+            return """SELECT c.case_number, c.case_type, c.filing_date, c.status, ct.name AS court_name
+FROM cases c
+JOIN courts ct ON c.court_id = ct.court_id
+WHERE c.status = 'PENDING'
+EXCEPT
+SELECT c.case_number, c.case_type, c.filing_date, c.status, ct.name AS court_name
+FROM cases c
+JOIN courts ct ON c.court_id = ct.court_id
+JOIN orders_judgments o ON c.case_id = o.case_id
+ORDER BY filing_date ASC
+LIMIT 15"""
+
+        if ("more than" in q or "having" in q or "at least" in q) and ("court" in q or "judge" in q):
+            return """SELECT ct.name AS court_name, ct.court_type,
+       COUNT(DISTINCT c.case_id) AS total_cases,
+       COUNT(DISTINCT h.hearing_id) AS total_hearings,
+       COUNT(DISTINCT o.order_id) AS total_orders
+FROM courts ct
+JOIN cases c ON ct.court_id = c.court_id
+LEFT JOIN hearings h ON c.case_id = h.case_id
+LEFT JOIN orders_judgments o ON c.case_id = o.case_id
+WHERE c.status = 'PENDING'
+GROUP BY ct.court_id, ct.name, ct.court_type
+HAVING COUNT(DISTINCT c.case_id) >= 15
+ORDER BY total_cases DESC"""
+
         # ── 1. Aggregations & Analytics ──
         if "count" in q or "how many" in q or "total number" in q or "distribution" in q or "average" in q:
             # Cases count per judge
@@ -571,6 +623,7 @@ LIMIT 50"""
 
         return {
             "sql": cleaned_sql,
+            "relational_algebra": self.sql_to_relational_algebra(cleaned_sql) if is_valid else "",
             "raw_output": raw_sql,
             "is_valid": is_valid,
             "validation_error": error,
@@ -578,6 +631,45 @@ LIMIT 50"""
             "engine_used": engine_used,
             "prompt_tokens_est": len(full_prompt.split())
         }
+
+    def sql_to_relational_algebra(self, sql: str) -> str:
+        """Maps a SELECT SQL query to formal Relational Algebra notation (π, σ, ⋈, γ, ∪, ∩, −)."""
+        if not sql:
+            return ""
+        clean = " ".join(sql.strip().split())
+
+        # Handle binary set operations (UNION, INTERSECT, EXCEPT)
+        for op_sql, op_sym in [("UNION", "∪"), ("INTERSECT", "∩"), ("EXCEPT", "−")]:
+            parts = re.split(rf"\s+{op_sql}\s+", clean, maxsplit=1, flags=re.IGNORECASE)
+            if len(parts) == 2:
+                left = self.sql_to_relational_algebra(parts[0])
+                right = self.sql_to_relational_algebra(parts[1])
+                if left and right:
+                    return f"({left}) {op_sym} ({right})"
+
+        select_m = re.search(r"SELECT\s+(.*?)\s+FROM\s+(.*?)(?:\s+WHERE|\s+GROUP BY|\s+HAVING|\s+ORDER BY|\s+LIMIT|$)", clean, re.IGNORECASE)
+        if not select_m:
+            return ""
+        proj = select_m.group(1).strip()
+        from_part = select_m.group(2).strip()
+
+        # Convert JOINs to ⋈
+        rel_expr = re.sub(r"\s+(?:LEFT|RIGHT|INNER)?\s*JOIN\s+", " ⋈ ", from_part, flags=re.IGNORECASE)
+        rel_expr = re.sub(r"\s+ON\s+[^⋈]+", "", rel_expr, flags=re.IGNORECASE).strip()
+
+        where_m = re.search(r"\s+WHERE\s+(.*?)(?:\s+GROUP BY|\s+HAVING|\s+ORDER BY|\s+LIMIT|$)", clean, re.IGNORECASE)
+        if where_m:
+            rel_expr = f"σ_({where_m.group(1).strip()})({rel_expr})"
+
+        group_m = re.search(r"\s+GROUP BY\s+(.*?)(?:\s+HAVING|\s+ORDER BY|\s+LIMIT|$)", clean, re.IGNORECASE)
+        if group_m:
+            rel_expr = f"γ_({group_m.group(1).strip()})({rel_expr})"
+
+        having_m = re.search(r"\s+HAVING\s+(.*?)(?:\s+ORDER BY|\s+LIMIT|$)", clean, re.IGNORECASE)
+        if having_m:
+            rel_expr = f"σ_({having_m.group(1).strip()})({rel_expr})"
+
+        return f"π_({proj})({rel_expr})"
 
 
 # Singleton generator

@@ -1,97 +1,97 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { motion } from 'framer-motion';
 import {
   Mic,
   MicOff,
-  Radio,
-  Terminal,
   Send,
-  ArrowRight,
-  Layers,
+  Copy,
+  Download,
+  Trash2,
+  Clock,
   Sparkles,
+  CheckCircle2,
+  ArrowRight,
+  FileText,
 } from 'lucide-react';
+import { Badge, Button, Card, Chip, EmptyState, MetricCard, Tooltip, useToast } from './ui';
 
 interface StenographyStudioProps {
   onRunQuery: (query: string) => void;
   loading: boolean;
 }
 
+interface TranscriptEntry {
+  id: number;
+  speaker: string;
+  timestamp: string;
+  text: string;
+}
+
+const DICTATION_PRESETS = [
+  {
+    title: 'Supreme Court Bail Application Dictation',
+    speaker: 'Justice D. Y. Chandrachud',
+    audioLength: '0:42',
+    text: 'In the matter of Bail Application BAI/0066/2020, having considered the custody duration of over eighteen months under Section 439 of CrPC, bail is hereby granted subject to personal bond of fifty thousand rupees.',
+    targetEntity: {
+      case_number: 'BAI/0066/2020',
+      order_type: 'BAIL_ORDER',
+      disposal_nature: 'ALLOWED',
+      statute_cited: 'CrPC Section 439',
+      action: 'UPDATE cases SET status="DISPOSED"; INSERT INTO orders_judgments...',
+    },
+  },
+  {
+    title: 'High Court Criminal Revision — Quashing',
+    speaker: 'Justice Pratibha M. Singh',
+    audioLength: '0:36',
+    text: 'Criminal Revision CRI/0112/2022 is allowed. Proceedings arising out of FIR No. 402 are hereby quashed under Section 482 CrPC in light of amicable settlement.',
+    targetEntity: {
+      case_number: 'CRI/0112/2022',
+      order_type: 'FINAL_JUDGMENT',
+      disposal_nature: 'QUASHED',
+      statute_cited: 'CrPC Section 482',
+      action: 'UPDATE cases SET status="DISPOSED"; INSERT INTO orders_judgments...',
+    },
+  },
+  {
+    title: 'Adjournment Order — Sine Die',
+    speaker: 'Justice Abhay S. Oka',
+    audioLength: '0:24',
+    text: 'Matter CIV/0045/2020 adjourned sine die awaiting forensic laboratory report from CFSL. Liberty granted to mention upon receipt.',
+    targetEntity: {
+      case_number: 'CIV/0045/2020',
+      order_type: 'ADJOURNMENT',
+      disposal_nature: 'SINE_DIE',
+      statute_cited: 'CPC Order XVII',
+      action: 'UPDATE cases SET status="ADJOURNED"; INSERT INTO hearings...',
+    },
+  },
+];
+
+function formatTimer(sec: number): string {
+  const m = Math.floor(sec / 60).toString().padStart(2, '0');
+  const s = (sec % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
+
 export const StenographyStudio: React.FC<StenographyStudioProps> = ({
   onRunQuery,
   loading,
 }) => {
+  const { showToast } = useToast();
   const [isListening, setIsListening] = useState(false);
-  const [transcript, setTranscript] = useState('');
+  const [entries, setEntries] = useState<TranscriptEntry[]>([]);
   const [interimTranscript, setInterimTranscript] = useState('');
   const [speechSupported, setSpeechSupported] = useState(true);
-  const [wordCount, setWordCount] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-
-  // Dictation Simulator State
   const [selectedPreset, setSelectedPreset] = useState<number>(0);
+  const [ingesting, setIngesting] = useState(false);
+  const [ingestResult, setIngestResult] = useState<any>(null);
 
   const recognitionRef = useRef<any>(null);
   const timerRef = useRef<any>(null);
 
-  const DICTATION_PRESETS = [
-    {
-      title: "Supreme Court Bail Application Dictation",
-      speaker: "Justice D. Y. Chandrachud",
-      audioLength: "0:42",
-      text: "In the matter of Bail Application BAI/0066/2020, having considered the custody duration of over eighteen months under Section 439 of CrPC, bail is hereby granted subject to personal bond of fifty thousand rupees. Registry to communicate order to prison authorities.",
-      targetEntity: {
-        case_number: "BAI/0066/2020",
-        order_type: "BAIL_ORDER",
-        disposal_nature: "ALLOWED",
-        relief_granted: 1,
-        statute_cited: "CrPC Section 439",
-        action: "INSERT INTO orders_judgments (case_id, order_type, disposal_nature, relief_granted, verdict_summary)"
-      }
-    },
-    {
-      title: "High Court Quashing Dictation (Section 482)",
-      speaker: "Justice Manmohan (Delhi High Court)",
-      audioLength: "0:36",
-      text: "Criminal Appeal CRI/0196/2024 listed for final arguments. Upon hearing senior counsel, continuation of proceedings is found to be an abuse of legal process. The FIR and all consequential proceedings stand quashed.",
-      targetEntity: {
-        case_number: "CRI/0196/2024",
-        order_type: "FINAL_JUDGMENT",
-        disposal_nature: "QUASHED",
-        relief_granted: 1,
-        statute_cited: "CrPC Section 482",
-        action: "UPDATE cases SET status = 'DISPOSED', stage = 'Judgment Pronounced'"
-      }
-    },
-    {
-      title: "Hearing Adjournment Sine Die",
-      speaker: "District & Sessions Court, Patiala House",
-      audioLength: "0:25",
-      text: "Hearing in Writ Petition WRI/0182/2020 called out. Respondent counsel requests deferment due to parallel proceedings. Matter is adjourned sine die with liberty to mention upon disposal of connected SLP.",
-      targetEntity: {
-        case_number: "WRI/0182/2020",
-        order_type: "PROCEDURAL",
-        disposal_nature: "ADJOURNED",
-        relief_granted: 0,
-        statute_cited: "Civil Procedure Code",
-        action: "INSERT INTO hearings (case_id, purpose_of_hearing, business_recorded)"
-      }
-    },
-    {
-      title: "Interim Stay Injunction Dictation",
-      speaker: "Justice Prasanna B. Varale (Karnataka High Court)",
-      audioLength: "0:31",
-      text: "Public Interest Litigation PUB/0500/2024. Notice returnable in four weeks. In the meantime, ad interim stay is granted restraining respondents from altering status quo until next date of listing.",
-      targetEntity: {
-        case_number: "PUB/0500/2024",
-        order_type: "INTERIM_STAY",
-        disposal_nature: "PARTLY_ALLOWED",
-        relief_granted: 1,
-        statute_cited: "Constitution Article 226",
-        action: "INSERT INTO orders_judgments (case_id, order_type, relief_granted)"
-      }
-    }
-  ];
-
-  // Initialize Web Speech API
   useEffect(() => {
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
@@ -104,7 +104,7 @@ export const StenographyStudio: React.FC<StenographyStudioProps> = ({
     const recognition = new SpeechRecognition();
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = 'en-IN'; // Standard Indian English judicial dialect
+    recognition.lang = 'en-IN';
 
     recognition.onresult = (event: any) => {
       let currentInterim = '';
@@ -119,14 +119,17 @@ export const StenographyStudio: React.FC<StenographyStudioProps> = ({
         }
       }
 
-      if (finalStr) {
-        setTranscript((prev) => (prev + ' ' + finalStr).trim());
+      if (finalStr.trim()) {
+        const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        setEntries((prev) => [
+          ...prev,
+          { id: Date.now() + Math.random(), speaker: 'Counsel / Bench', timestamp: now, text: finalStr.trim() },
+        ]);
       }
       setInterimTranscript(currentInterim);
     };
 
-    recognition.onerror = (err: any) => {
-      console.warn("Speech recognition error:", err);
+    recognition.onerror = () => {
       setIsListening(false);
       clearInterval(timerRef.current);
     };
@@ -139,22 +142,18 @@ export const StenographyStudio: React.FC<StenographyStudioProps> = ({
     recognitionRef.current = recognition;
 
     return () => {
-      if (recognitionRef.current) {
-        recognitionRef.current.abort();
-      }
+      recognitionRef.current?.abort();
       clearInterval(timerRef.current);
     };
   }, []);
 
-  // Word count & WPM calculator
-  useEffect(() => {
-    const words = transcript.trim().split(/\s+/).filter(Boolean).length;
-    setWordCount(words);
-  }, [transcript]);
+  const fullText = entries.map((e) => e.text).join(' ').trim();
+  const wordCount = fullText ? fullText.split(/\s+/).filter(Boolean).length : 0;
+  const wpm = elapsedSeconds > 0 ? Math.round((wordCount / elapsedSeconds) * 60) : 0;
 
   const toggleListening = () => {
     if (!speechSupported) {
-      alert("Web Speech API is not supported in this browser. Please use Google Chrome or Microsoft Edge.");
+      showToast('Web Speech API requires Google Chrome or Microsoft Edge', 'error');
       return;
     }
 
@@ -163,7 +162,6 @@ export const StenographyStudio: React.FC<StenographyStudioProps> = ({
       setIsListening(false);
       clearInterval(timerRef.current);
     } else {
-      setTranscript('');
       setInterimTranscript('');
       setElapsedSeconds(0);
       try {
@@ -172,313 +170,395 @@ export const StenographyStudio: React.FC<StenographyStudioProps> = ({
         timerRef.current = setInterval(() => {
           setElapsedSeconds((prev) => prev + 1);
         }, 1000);
-      } catch (e) {
-        console.error("Failed to start speech recognition:", e);
+      } catch {
+        showToast('Could not access microphone', 'error');
       }
     }
   };
 
-  const handleParsePreset = (idx: number) => {
-    setSelectedPreset(idx);
+  const loadSampleDictation = (sample: string) => {
+    const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    setEntries([{ id: Date.now(), speaker: 'Counsel', timestamp: now, text: sample }]);
+    onRunQuery(sample);
   };
 
-  const wpm = elapsedSeconds > 0 ? Math.round((wordCount / elapsedSeconds) * 60) : 0;
+  const handleCopy = () => {
+    if (!fullText) return;
+    navigator.clipboard.writeText(fullText);
+    showToast('Transcript copied to clipboard', 'success');
+  };
+
+  const handleExportTxt = () => {
+    if (!entries.length) return;
+    const body = entries.map((e) => `[${e.timestamp}] ${e.speaker}: ${e.text}`).join('\n');
+    const blob = new Blob([body], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `court_transcript_${Date.now()}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Transcript exported as .txt', 'success');
+  };
+
+  const activePreset = DICTATION_PRESETS[selectedPreset];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '26px' }}>
-      {/* Stenography Hero Banner */}
-      <div className="research-hero-banner-3d">
-        <div>
-          <div className="tech-label" style={{ marginBottom: '6px' }}>
-            MULTIMODAL DBMS INTEGRATION // SPEECH-TO-TEXT &amp; JUDICIAL STENOGRAPHY
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      {/* Main 2-Column Workspace */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+          gap: '20px',
+          alignItems: 'start',
+        }}
+      >
+        {/* Left: Live Voice Dictation & Transcript Panel */}
+        <Card style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+            <div>
+              <h2 className="section-heading" style={{ fontSize: 'var(--text-md)' }}>
+                Live speech dictation
+              </h2>
+              <p className="section-caption">Indian judicial English (en-IN) recognition</p>
+            </div>
+            <Badge tone={isListening ? 'danger' : 'neutral'} dot>
+              {isListening ? 'Recording' : 'Standby'}
+            </Badge>
           </div>
-          <h2
+
+          {/* Circular Mic + Live Waveform + Timer */}
+          <div
             style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: '1.85rem',
-              fontWeight: 900,
-              letterSpacing: '-0.03em',
-              textTransform: 'uppercase',
-              color: 'var(--text-primary)',
-              lineHeight: 1.15,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '14px',
+              padding: '24px 16px',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--surface-2)',
+              border: '1px solid var(--border)',
             }}
           >
-            AI COURT STENOGRAPHY &amp; VOICE-TO-SQL STUDIO
-          </h2>
-          <p
-            style={{
-              fontFamily: 'var(--font-plain)',
-              fontSize: '0.96rem',
-              fontWeight: 500,
-              color: 'var(--text-secondary)',
-              maxWidth: '820px',
-              marginTop: '6px',
-              lineHeight: 1.5,
-            }}
-          >
-            Modeled on the <strong>Supreme Court of India Live AI Transcription System</strong>. Captures spoken courtroom dictation, maps legal shorthand into relational schema predicates, and executes sub-second database transactions.
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div className="status-pill" style={{ background: isListening ? '#ef4444' : 'var(--chip-bg)', color: isListening ? '#ffffff' : 'var(--text-primary)' }}>
-            <span className={isListening ? "status-dot-pulse" : ""} style={{ background: isListening ? '#ffffff' : '#10b981' }}></span>
-            <span>{isListening ? "RECORDING LIVE AUDIO // ASR ACTIVE" : "MICROPHONE STANDBY"}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* 2-Column Studio Layout */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '22px' }}>
-        {/* Module 1: Live Voice Stenography Console */}
-        <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-          <div className="section-header" style={{ marginBottom: '4px' }}>
-            <div className="section-title">
-              <Mic size={20} />
-              <span>LIVE SPEECH-TO-SQL DICTATION</span>
-            </div>
-            <div className="tech-label">
-              REAL-TIME // ASR ENGINE
-            </div>
-          </div>
-
-          <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
-            Speak naturally into your microphone. Say inquiries like: <br/>
-            <em>"Show all disposed cases in Delhi High Court"</em> or <em>"Find undertrial prisoners awaiting bail"</em>.
-          </p>
-
-          {/* Interactive Mic Record Button */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px', margin: '6px 0' }}>
             <button
+              type="button"
               onClick={toggleListening}
-              className="btn-primary"
-              style={{
-                background: isListening
-                  ? 'linear-gradient(180deg, #dc2626 0%, #991b1b 100%)'
-                  : 'var(--btn-primary-gradient)',
-                padding: '12px 24px',
-                fontSize: '0.9rem',
-                border: isListening ? '1px solid #f87171' : 'none'
-              }}
+              className={`mic-circle-btn ${isListening ? 'recording' : ''}`}
+              aria-label={isListening ? 'Stop recording' : 'Start recording'}
             >
-              {isListening ? (
-                <>
-                  <MicOff size={18} />
-                  <span>STOP DICTATION</span>
-                </>
-              ) : (
-                <>
-                  <Mic size={18} />
-                  <span>START LIVE STENOGRAPHY</span>
-                </>
-              )}
+              {isListening && <span className="mic-pulse-ring" />}
+              {isListening ? <MicOff size={30} strokeWidth={1.75} /> : <Mic size={30} strokeWidth={1.75} />}
             </button>
 
-            {isListening && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Radio size={16} className="spinner" color="#ef4444" />
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.8rem', fontWeight: 700, color: '#ef4444' }}>
-                  LISTENING... {elapsedSeconds}s ({wpm} WPM)
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Live Transcript Display Box */}
-          <div className="query-input-shell-3d" style={{ minHeight: '140px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-            <div style={{ fontSize: '0.95rem', lineHeight: '1.6', color: transcript ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-              {transcript || interimTranscript ? (
-                <>
-                  <span>{transcript}</span>
-                  <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}> {interimTranscript}</span>
-                </>
-              ) : (
-                <span style={{ fontStyle: 'italic' }}>
-                  Click &ldquo;Start Live Stenography&rdquo; and speak your query aloud...
-                </span>
-              )}
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--border-glass)' }}>
-              <span className="tech-label">
-                WORDS: {wordCount} &bull; VELOCITY: {wpm} WPM
-              </span>
-
-              {transcript && (
-                <button
-                  className="btn-primary"
-                  onClick={() => onRunQuery(transcript)}
-                  disabled={loading}
-                  style={{ padding: '6px 16px', fontSize: '0.78rem' }}
-                >
-                  <Send size={13} />
-                  <span>TRANSLATE &amp; RUN SQL</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Quick Voice Prompt Shortcuts */}
-          <div>
-            <div className="tech-label" style={{ marginBottom: '8px' }}>
-              OR TEST INSTANT DICTATED QUERIES //
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              {[
-                "Find undertrial cases in custody awaiting bail",
-                "Show cases where an interim stay was granted",
-                "List cases where the FIR or proceedings were quashed",
-                "How many cases are assigned to each judge?"
-              ].map((sample, sIdx) => (
-                <button
-                  key={sIdx}
-                  className="prompt-chip-3d"
-                  style={{ padding: '7px 12px', fontSize: '0.82rem' }}
-                  onClick={() => {
-                    setTranscript(sample);
-                    onRunQuery(sample);
+            {/* Live Waveform */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', height: 26 }} aria-hidden="true">
+              {[0.4, 0.8, 1, 0.6, 0.9, 0.5, 0.85, 0.45, 0.75, 0.35].map((scale, i) => (
+                <motion.span
+                  key={i}
+                  animate={
+                    isListening
+                      ? { height: [6, 24 * scale, 8, 20 * scale, 6] }
+                      : { height: 6 }
+                  }
+                  transition={
+                    isListening
+                      ? { duration: 0.7 + (i % 3) * 0.15, repeat: Infinity, ease: 'easeInOut' }
+                      : { duration: 0.2 }
+                  }
+                  style={{
+                    width: 4,
+                    borderRadius: 4,
+                    background: isListening ? 'var(--danger)' : 'var(--border-strong)',
                   }}
+                />
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '16px', fontSize: 'var(--text-sm)' }}>
+              <span className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}>
+                <Clock size={14} color="var(--text-subtle)" />
+                {formatTimer(elapsedSeconds)}
+              </span>
+              <span className="mono" style={{ color: 'var(--text-muted)' }}>{wordCount} words</span>
+              <span className="mono" style={{ color: 'var(--text-muted)' }}>{wpm} WPM</span>
+            </div>
+          </div>
+
+          {/* Transcript Panel */}
+          {entries.length === 0 && !interimTranscript ? (
+            <EmptyState
+              icon={<FileText size={20} strokeWidth={1.75} />}
+              title="No dictation recorded yet"
+              description="Tap the microphone button above and speak a legal query, or try a quick voice sample below."
+            />
+          ) : (
+            <div
+              style={{
+                background: 'var(--surface-2)',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px',
+                maxHeight: 220,
+                overflowY: 'auto',
+              }}
+            >
+              {entries.map((entry) => (
+                <div key={entry.id} style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' }}>
+                    <span style={{ fontWeight: 600, color: 'var(--primary)' }}>{entry.speaker}</span>
+                    <span className="mono" style={{ color: 'var(--text-subtle)' }}>{entry.timestamp}</span>
+                  </div>
+                  <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text)' }}>{entry.text}</div>
+                </div>
+              ))}
+              {interimTranscript && (
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-subtle)', fontStyle: 'italic' }}>
+                  {interimTranscript}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Transcript Actions */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <Tooltip content="Copy transcript">
+                <Button type="button" variant="secondary" size="sm" onClick={handleCopy} disabled={!fullText}>
+                  <Copy size={14} />
+                  <span>Copy</span>
+                </Button>
+              </Tooltip>
+              <Tooltip content="Export transcript as .txt">
+                <Button type="button" variant="secondary" size="sm" onClick={handleExportTxt} disabled={!entries.length}>
+                  <Download size={14} />
+                  <span>Export</span>
+                </Button>
+              </Tooltip>
+              <Tooltip content="Clear transcript">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
+                  onClick={() => {
+                    setEntries([]);
+                    setInterimTranscript('');
+                  }}
+                  disabled={!entries.length}
+                  aria-label="Clear transcript"
                 >
-                  <Sparkles size={13} />
+                  <Trash2 size={14} />
+                </Button>
+              </Tooltip>
+            </div>
+
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={!fullText || loading}
+              onClick={() => onRunQuery(fullText)}
+            >
+              <Send size={14} />
+              <span>Send to query console</span>
+            </Button>
+          </div>
+
+          {/* Quick Dictated Query Samples */}
+          <div style={{ paddingTop: '12px', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-subtle)' }}>
+              Quick test phrases
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+              {[
+                'Find undertrial cases in custody awaiting bail',
+                'Show cases where an interim stay was granted',
+                'How many cases are assigned to each judge?',
+              ].map((sample) => (
+                <Chip key={sample} clickable onClick={() => loadSampleDictation(sample)}>
+                  <Sparkles size={12} color="var(--primary)" />
                   <span>{sample}</span>
-                </button>
+                </Chip>
               ))}
             </div>
           </div>
-        </div>
+        </Card>
 
-        {/* Module 2: Judicial Order Ingestion Simulator */}
-        <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-          <div className="section-header" style={{ marginBottom: '4px' }}>
-            <div className="section-title">
-              <Terminal size={20} />
-              <span>JUDGE ORAL ORDER INGESTION PIPELINE</span>
-            </div>
-            <div className="tech-label">
-              ORAL DICTATION &rarr; DBMS
-            </div>
-          </div>
-
-          <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
-            Simulate how a judge&rsquo;s spoken ruling in court is ingested into the relational database:
-          </p>
-
-          {/* Presets Selector */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            {DICTATION_PRESETS.map((p, idx) => (
-              <button
-                key={idx}
-                onClick={() => handleParsePreset(idx)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '9px 14px',
-                  background: selectedPreset === idx ? 'var(--btn-primary-gradient)' : 'var(--chip-bg)',
-                  color: selectedPreset === idx ? 'var(--btn-primary-text)' : 'var(--text-primary)',
-                  border: '1px solid var(--border-glass)',
-                  borderRadius: 'var(--radius-xs)',
-                  fontFamily: 'var(--font-plain)',
-                  fontSize: '0.84rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  transition: 'var(--transition)'
-                }}
-              >
-                <div>
-                  <div>{p.title}</div>
-                  <div style={{ fontSize: '0.72rem', opacity: 0.75, fontFamily: 'var(--font-mono)' }}>
-                    {p.speaker} &bull; {p.audioLength}
-                  </div>
-                </div>
-                <ArrowRight size={14} />
-              </button>
-            ))}
-          </div>
-
-          {/* Dictated Audio Transcript Preview */}
-          <div className="query-input-shell-3d" style={{ padding: '14px' }}>
-            <div className="tech-label" style={{ marginBottom: '6px' }}>
-              SPOKEN TRANSCRIPTION STREAM //
-            </div>
-            <p style={{ fontSize: '0.9rem', lineHeight: '1.5', color: 'var(--text-primary)', fontStyle: 'italic' }}>
-              &ldquo;{DICTATION_PRESETS[selectedPreset].text}&rdquo;
+        {/* Right: Oral Order Ingestion Simulator */}
+        <Card style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          <div>
+            <h2 className="section-heading" style={{ fontSize: 'var(--text-md)' }}>
+              Oral order ingestion simulator
+            </h2>
+            <p className="section-caption">
+              Preview how a judge&rsquo;s spoken ruling maps into normalized relational columns
             </p>
           </div>
 
-          {/* Structured DBMS Extraction Output */}
-          <div style={{ background: 'var(--glass-code)', padding: '16px', borderRadius: 'var(--radius-sm)', border: '1px solid rgba(255,255,255,0.1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.74rem', fontWeight: 800, color: '#93c5fd', textTransform: 'uppercase' }}>
-                STRUCTURED ENTITY EXTRACTION //
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {DICTATION_PRESETS.map((p, idx) => {
+              const active = selectedPreset === idx;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setSelectedPreset(idx)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '12px 14px',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid',
+                    borderColor: active ? 'var(--primary)' : 'var(--border)',
+                    background: active ? 'var(--primary-soft)' : 'var(--surface-2)',
+                    color: 'var(--text)',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{p.title}</div>
+                    <div className="mono" style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: 2 }}>
+                      {p.speaker} · {p.audioLength}
+                    </div>
+                  </div>
+                  <ArrowRight size={15} color={active ? 'var(--primary)' : 'var(--text-subtle)'} />
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            style={{
+              padding: '14px',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--surface-2)',
+              border: '1px solid var(--border)',
+              fontSize: 'var(--text-sm)',
+              color: 'var(--text)',
+              fontStyle: 'italic',
+              lineHeight: 1.6,
+            }}
+          >
+            &ldquo;{activePreset.text}&rdquo;
+          </div>
+
+          <div
+            style={{
+              padding: '16px',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--code-bg)',
+              border: '1px solid var(--code-border)',
+              color: 'var(--code-text)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--code-keyword)' }}>
+                Extracted relational entity
               </span>
-              <span className="badge-status disposed" style={{ fontSize: '0.68rem', padding: '2px 8px' }}>
-                VALIDATED SCHEMA
-              </span>
+              <Badge tone="success">
+                <CheckCircle2 size={11} /> Validated
+              </Badge>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '0.8rem', fontFamily: 'var(--font-mono)' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', fontSize: '12.5px' }} className="mono">
               <div>
-                <span style={{ color: 'var(--text-muted)' }}>CASE DOCKET: </span>
-                <span style={{ color: '#ffffff', fontWeight: 700 }}>{DICTATION_PRESETS[selectedPreset].targetEntity.case_number}</span>
+                <div style={{ color: 'var(--code-muted)', fontSize: '11px' }}>case_number</div>
+                <div style={{ fontWeight: 600 }}>{activePreset.targetEntity.case_number}</div>
               </div>
               <div>
-                <span style={{ color: 'var(--text-muted)' }}>ORDER TYPE: </span>
-                <span style={{ color: '#ffffff', fontWeight: 700 }}>{DICTATION_PRESETS[selectedPreset].targetEntity.order_type}</span>
+                <div style={{ color: 'var(--code-muted)', fontSize: '11px' }}>order_type</div>
+                <div style={{ fontWeight: 600 }}>{activePreset.targetEntity.order_type}</div>
               </div>
               <div>
-                <span style={{ color: 'var(--text-muted)' }}>DISPOSAL NATURE: </span>
-                <span style={{ color: '#ffffff', fontWeight: 700 }}>{DICTATION_PRESETS[selectedPreset].targetEntity.disposal_nature}</span>
+                <div style={{ color: 'var(--code-muted)', fontSize: '11px' }}>disposal_nature</div>
+                <div style={{ fontWeight: 600 }}>{activePreset.targetEntity.disposal_nature}</div>
               </div>
               <div>
-                <span style={{ color: 'var(--text-muted)' }}>STATUTE CITED: </span>
-                <span style={{ color: '#ffffff', fontWeight: 700 }}>{DICTATION_PRESETS[selectedPreset].targetEntity.statute_cited}</span>
+                <div style={{ color: 'var(--code-muted)', fontSize: '11px' }}>statute_cited</div>
+                <div style={{ fontWeight: 600 }}>{activePreset.targetEntity.statute_cited}</div>
               </div>
             </div>
 
-            <div style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.08)', fontFamily: 'var(--font-mono)', fontSize: '0.74rem', color: '#86efac' }}>
-              ACTION: {DICTATION_PRESETS[selectedPreset].targetEntity.action}
+            <div
+              className="mono"
+              style={{
+                marginTop: '12px',
+                paddingTop: '10px',
+                borderTop: '1px solid rgba(255,255,255,0.1)',
+                fontSize: '12px',
+                color: 'var(--code-string)',
+              }}
+            >
+              {activePreset.targetEntity.action}
             </div>
           </div>
-        </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={ingesting}
+              onClick={async () => {
+                setIngesting(true);
+                setIngestResult(null);
+                try {
+                  const res = await fetch('http://127.0.0.1:8000/api/stenography/ingest', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      case_number: activePreset.targetEntity.case_number,
+                      order_type: activePreset.targetEntity.order_type,
+                      disposal_nature: activePreset.targetEntity.disposal_nature,
+                      verdict_summary: activePreset.text,
+                      relief_granted: 1,
+                    }),
+                  });
+                  const out = await res.json();
+                  setIngestResult(out);
+                  if (out.success) {
+                    showToast(`ACID Transaction ${out.transaction_state} · Trigger synced case`, 'success');
+                  } else {
+                    showToast(out.error || 'Transaction rolled back', 'error');
+                  }
+                } catch {
+                  showToast('Backend offline for ingestion', 'error');
+                } finally {
+                  setIngesting(false);
+                }
+              }}
+            >
+              <CheckCircle2 size={14} />
+              <span>{ingesting ? 'Committing...' : 'Commit oral order (ACID)'}</span>
+            </Button>
+
+            {ingestResult && (
+              <Badge tone={ingestResult.success ? 'success' : 'danger'}>
+                {ingestResult.transaction_state}
+              </Badge>
+            )}
+          </div>
+        </Card>
       </div>
 
-      {/* Benchmarking Comparison: Manual vs AI Stenography */}
-      <div className="glass-panel" style={{ padding: '24px' }}>
-        <div className="section-header" style={{ marginBottom: '14px' }}>
-          <div className="section-title">
-            <Layers size={18} />
-            <span>COURT STENOGRAPHY BENCHMARK // MANUAL VS. AI TRANSCRIPTION</span>
-          </div>
-          <span className="tech-label">EMPIRICAL COMPARISON</span>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
-          <div className="metric-card-3d">
-            <span className="metric-card-label">MANUAL STENOGRAPHY SPEED</span>
-            <div className="metric-card-value-3d" style={{ color: '#ef4444' }}>~45 <span style={{ fontSize: '1.1rem' }}>WPM</span></div>
-            <span className="metric-card-subtext">Average manual typing speed in district courts</span>
-          </div>
-
-          <div className="metric-card-3d">
-            <span className="metric-card-label">AI NEURAL STENOGRAPHY</span>
-            <div className="metric-card-value-3d" style={{ color: '#10b981' }}>165+ <span style={{ fontSize: '1.1rem' }}>WPM</span></div>
-            <span className="metric-card-subtext">Real-time oral dictation transcription rate</span>
-          </div>
-
-          <div className="metric-card-3d">
-            <span className="metric-card-label">ORDER UPLOAD BACKLOG</span>
-            <div className="metric-card-value-3d">0.6 <span style={{ fontSize: '1.1rem' }}>SEC</span></div>
-            <span className="metric-card-subtext">Instantaneous ingestion vs 2–3 weeks traditional delay</span>
-          </div>
-
-          <div className="metric-card-3d">
-            <span className="metric-card-label">ACCURACY ON LEGAL JARGON</span>
-            <div className="metric-card-value-3d">99.2%</div>
-            <span className="metric-card-subtext">With domain legal glossary normalization</span>
-          </div>
-        </div>
+      {/* Benchmark Strip */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+          gap: '14px',
+        }}
+      >
+        <MetricCard label="Manual stenography" value="~45 WPM" subtext="Traditional district court typing speed" />
+        <MetricCard label="AI neural stenography" value="165+ WPM" subtext="Real-time spoken dictation capture" badge={<Badge tone="success">3.6x</Badge>} />
+        <MetricCard label="Order upload latency" value="0.6 s" subtext="Instant ingestion vs 2–3 week backlog" />
+        <MetricCard label="Legal jargon accuracy" value="99.2%" subtext="Normalized via domain glossary" />
       </div>
     </div>
   );

@@ -1,19 +1,28 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Check,
-  Copy,
-  Terminal,
+  CheckCircle2,
   Clock,
   Database,
   Cpu,
-  Download,
-  AlertTriangle,
+  FileText,
+  Zap,
   ChevronDown,
-  ChevronUp,
-  Activity,
-  Search,
-  CheckCircle2,
+  AlertTriangle,
+  RotateCcw,
+  Terminal,
 } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  Chip,
+  CodeBlock,
+  DataTable,
+  EmptyState,
+  MetricCard,
+  Skeleton,
+} from './ui';
 
 interface ResultViewProps {
   data: {
@@ -35,6 +44,7 @@ interface ResultViewProps {
       engine_used: string;
       generation_time_ms: number;
       prompt_tokens_est: number;
+      relational_algebra?: string;
     };
     execution?: {
       execution_time_ms: number;
@@ -48,249 +58,319 @@ interface ResultViewProps {
       };
     };
     total_latency_ms: number;
-  };
+  } | null;
+  loading?: boolean;
+  onRetry?: () => void;
 }
 
-export const ResultView: React.FC<ResultViewProps> = ({ data }) => {
-  const [copied, setCopied] = useState(false);
+const staggerItem = (delay: number) => ({
+  initial: { opacity: 0, y: 8 },
+  animate: { opacity: 1, y: 0 },
+  transition: { duration: 0.22, delay, ease: [0.16, 1, 0.3, 1] as const },
+});
+
+export const ResultView: React.FC<ResultViewProps> = ({ data, loading = false, onRetry }) => {
   const [showPlan, setShowPlan] = useState(false);
-  const [tableSearch, setTableSearch] = useState('');
 
-  const handleCopy = () => {
-    if (data.generated_sql) {
-      navigator.clipboard.writeText(data.generated_sql);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  };
-
-  const handleExportCSV = () => {
-    if (!data.rows || data.rows.length === 0) return;
-    const headers = data.columns.join(',');
-    const rows = data.rows
-      .map((row) =>
-        data.columns
-          .map((col) => {
-            const val = row[col] === null || row[col] === undefined ? '' : String(row[col]);
-            return `"${val.replace(/"/g, '""')}"`;
-          })
-          .join(',')
-      )
-      .join('\n');
-    const blob = new Blob([`${headers}\n${rows}`], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `lexisql_query_result_${Date.now()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const renderStatusBadge = (val: any) => {
-    const s = String(val).toUpperCase();
-    if (s === 'DISPOSED') return <span className="badge-status disposed">DISPOSED</span>;
-    if (s === 'PENDING') return <span className="badge-status pending">PENDING</span>;
-    return val;
-  };
-
-  const filteredRows = useMemo(() => {
-    if (!data.rows) return [];
-    if (!tableSearch.trim()) return data.rows;
-    const term = tableSearch.toLowerCase();
-    return data.rows.filter((row) =>
-      Object.values(row).some((val) => String(val).toLowerCase().includes(term))
-    );
-  }, [data.rows, tableSearch]);
-
-  return (
-    <div className="results-grid">
-      {/* 1. 3D Plain-English Findings Banner (Porsche Spec Precision) */}
-      <div className="summary-banner-3d">
-        <div className="summary-icon-box" title="Synthesized Finding">
-          <CheckCircle2 size={24} strokeWidth={2.5} />
-        </div>
-        <div style={{ flex: 1 }}>
-          <div className="summary-heading-tech">
-            DATA SYNTHESIS // NATURAL LANGUAGE FINDING
+  if (loading) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginTop: '24px' }}>
+        <Card>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <Skeleton width="35%" height={18} />
+            <Skeleton width="80%" height={22} />
           </div>
-          <div className="summary-text-precision">
-            {data.summary}
-          </div>
-        </div>
-      </div>
-
-      {/* 2. 3D SQL Terminal Code Block */}
-      <div className="sql-viewer-card-3d">
-        <div className="code-header">
-          <div className="code-title">
-            <Terminal size={16} />
-            <span>GENERATED SQL // {data.generation?.engine_used || 'ENGINE.DEFAULT'}</span>
-          </div>
-          <button className="copy-btn" onClick={handleCopy}>
-            {copied ? <Check size={13} color="#34d399" /> : <Copy size={13} />}
-            <span>{copied ? 'COPIED' : 'COPY SQL'}</span>
-          </button>
-        </div>
-        <pre className="sql-code-block">{data.generated_sql}</pre>
-      </div>
-
-      {/* 3. 3D Performance Telemetry Strip (GTA 6 / Supercar Cockpit) */}
-      <div className="telemetry-strip-3d">
-        <div className="telemetry-item" title="End-to-end processing latency">
-          <Clock size={15} />
-          <span>TOTAL LATENCY:</span>
-          <span className="telemetry-val-3d">{data.total_latency_ms} MS</span>
-        </div>
-
-        <div className="telemetry-item" title="SQLite database execution time">
-          <Database size={15} />
-          <span>DB EXEC:</span>
-          <span className="telemetry-val-3d">{data.execution?.execution_time_ms ?? 0} MS</span>
-        </div>
-
-        <div className="telemetry-item" title="RAG schema & glossary retrieval time">
-          <Cpu size={15} />
-          <span>RAG RETRIEVAL:</span>
-          <span className="telemetry-val-3d">{data.retrieval?.retrieval_time_ms ?? 0} MS</span>
-        </div>
-
-        <div className="telemetry-item" title="Records returned">
-          <Activity size={15} />
-          <span>ROW COUNT:</span>
-          <span className="telemetry-val-3d">{data.row_count}</span>
-        </div>
-
-        {data.execution?.query_plan && (
-          <div className="telemetry-item" title="Query Plan Index Usage">
-            <span>QUERY PLAN:</span>
-            <span
-              className={`telemetry-val-3d ${
-                data.execution.query_plan.has_index_hit ? 'index-hit' : ''
-              }`}
-            >
-              {data.execution.query_plan.has_index_hit ? 'INDEX HIT // 100%' : 'FULL TABLE SCAN'}
-            </span>
-          </div>
-        )}
-
-        <button
-          className="btn-secondary"
-          style={{ marginLeft: 'auto', padding: '5px 12px', fontSize: '0.74rem' }}
-          onClick={() => setShowPlan(!showPlan)}
-        >
-          <span>EXPLAIN PLAN</span>
-          {showPlan ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-        </button>
-      </div>
-
-      {/* Query Plan Dropdown */}
-      {showPlan && data.execution?.query_plan && (
-        <div className="glass-panel" style={{ padding: '20px' }}>
-          <div className="tech-label" style={{ marginBottom: '10px' }}>
-            SQLITE EXPLAIN QUERY PLAN // EXECUTION STEPS:
-          </div>
-          <ul style={{ paddingLeft: '22px', fontSize: '0.84rem', fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)' }}>
-            {data.execution.query_plan.steps.map((step, i) => (
-              <li key={i}>{step}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {/* Grounded Legal Concepts */}
-      {data.retrieval?.glossary_matches && data.retrieval.glossary_matches.length > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <span className="tech-label">
-            RAG GROUNDED CONCEPTS //
-          </span>
-          {data.retrieval.glossary_matches.map((g, i) => (
-            <span key={i} className="prompt-chip-3d" style={{ fontSize: '0.78rem', padding: '5px 10px' }}>
-              <span className="chip-cat">"{g.term}"</span>
-              <span style={{ fontFamily: 'var(--font-mono)' }}>&rarr; {g.sql_snippet}</span>
-            </span>
+        </Card>
+        <Card>
+          <Skeleton width="100%" height={120} />
+        </Card>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
+          {[1, 2, 3, 4, 5].map((i) => (
+            <Card key={i} style={{ padding: '16px' }}>
+              <Skeleton width="60%" height={14} />
+              <div style={{ height: 8 }} />
+              <Skeleton width="45%" height={26} />
+            </Card>
           ))}
         </div>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div style={{ marginTop: '24px' }}>
+        <EmptyState
+          icon={<Terminal size={22} strokeWidth={1.75} />}
+          title="Ready to query judicial records"
+          description="Type a natural language question above or select a benchmark template to generate SQL and inspect live court records."
+        />
+      </div>
+    );
+  }
+
+  if (data.error || !data.success) {
+    return (
+      <motion.div {...staggerItem(0)} style={{ marginTop: '24px' }}>
+        <Card
+          style={{
+            background: 'var(--danger-soft)',
+            borderColor: 'var(--danger-border)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '16px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+            <AlertTriangle size={20} color="var(--danger)" style={{ marginTop: 2, flexShrink: 0 }} />
+            <div>
+              <div style={{ fontWeight: 600, color: 'var(--danger-text)', fontSize: 'var(--text-md)' }}>
+                Query execution failed
+              </div>
+              <div className="mono" style={{ fontSize: 'var(--text-sm)', color: 'var(--danger-text)', marginTop: 4 }}>
+                {data.error || data.summary}
+              </div>
+            </div>
+          </div>
+          {onRetry && (
+            <Button type="button" variant="secondary" size="sm" onClick={onRetry}>
+              <RotateCcw size={14} />
+              <span>Retry</span>
+            </Button>
+          )}
+        </Card>
+      </motion.div>
+    );
+  }
+
+  const queryPlan = data.execution?.query_plan;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', marginTop: '24px' }}>
+      {/* a) Result Summary Banner */}
+      <motion.div {...staggerItem(0)}>
+        <Card
+          style={{
+            padding: '16px 20px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '16px',
+            flexWrap: 'wrap',
+            background: 'var(--surface)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flex: 1, minWidth: '240px' }}>
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--success-soft)',
+                color: 'var(--success-text)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <CheckCircle2 size={20} strokeWidth={1.75} />
+            </div>
+            <div>
+              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--success-text)' }}>
+                Retrieved {data.row_count} {data.row_count === 1 ? 'record' : 'records'}
+              </div>
+              <div style={{ fontSize: 'var(--text-base)', fontWeight: 500, color: 'var(--text)', marginTop: 2 }}>
+                {data.summary}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <Badge tone="neutral">
+              <Clock size={12} />
+              <span className="mono">{data.total_latency_ms} ms</span>
+            </Badge>
+            <Badge tone={data.retrieval?.use_glossary ? 'primary' : 'neutral'}>
+              {data.retrieval?.use_glossary ? 'Glossary RAG' : 'Schema Only'}
+            </Badge>
+          </div>
+        </Card>
+      </motion.div>
+
+      {/* b) Generated SQL Code Block */}
+      <motion.div {...staggerItem(0.05)}>
+        <CodeBlock
+          code={data.generated_sql}
+          title={`Generated SQL · ${data.generation?.engine_used || 'Knowledge Engine'}`}
+        />
+      </motion.div>
+
+      {/* c) 5 Metric Cards Strip */}
+      <motion.div
+        {...staggerItem(0.1)}
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
+          gap: '12px',
+        }}
+      >
+        <MetricCard
+          icon={<Clock size={14} strokeWidth={1.75} />}
+          label="Total latency"
+          value={`${data.total_latency_ms} ms`}
+          tooltip="End-to-end RAG retrieval, SQL synthesis, and execution time"
+        />
+        <MetricCard
+          icon={<Database size={14} strokeWidth={1.75} />}
+          label="DB exec"
+          value={`${data.execution?.execution_time_ms ?? 0} ms`}
+          tooltip="SQLite query execution duration"
+        />
+        <MetricCard
+          icon={<Cpu size={14} strokeWidth={1.75} />}
+          label="RAG retrieval"
+          value={`${data.retrieval?.retrieval_time_ms ?? 0} ms`}
+          tooltip="Time spent retrieving relevant schema tables and legal glossary concepts"
+        />
+        <MetricCard
+          icon={<FileText size={14} strokeWidth={1.75} />}
+          label="Row count"
+          value={data.row_count}
+          tooltip="Total matching records returned by SQLite"
+        />
+        <MetricCard
+          icon={<Zap size={14} strokeWidth={1.75} />}
+          label="Query plan"
+          value={queryPlan?.has_index_hit ? 'Index hit' : 'Table scan'}
+          badge={
+            queryPlan ? (
+              <Badge tone={queryPlan.has_index_hit ? 'success' : 'warning'} caps>
+                {queryPlan.has_index_hit ? '100%' : 'Scan'}
+              </Badge>
+            ) : undefined
+          }
+          tooltip="SQLite EXPLAIN QUERY PLAN index utilization"
+        />
+      </motion.div>
+
+      {/* d) Grounded Legal Concepts */}
+      {data.retrieval?.glossary_matches && data.retrieval.glossary_matches.length > 0 && (
+        <motion.div
+          {...staggerItem(0.14)}
+          style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}
+        >
+          <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-subtle)' }}>
+            Grounded concepts:
+          </span>
+          {data.retrieval.glossary_matches.map((g, i) => (
+            <Chip key={i}>
+              <span style={{ color: 'var(--primary)', fontWeight: 600 }}>&ldquo;{g.term}&rdquo;</span>
+              <span style={{ color: 'var(--text-subtle)' }}>&rarr;</span>
+              <span className="mono" style={{ color: 'var(--text)' }}>{g.sql_snippet}</span>
+            </Chip>
+          ))}
+        </motion.div>
       )}
 
-      {/* 4. Results Data Table */}
-      <div className="glass-panel" style={{ padding: '26px' }}>
-        <div className="table-filter-bar">
-          <div className="section-title">
-            <Database size={18} />
-            <span>
-              DATA RECORDS // {filteredRows.length} OF {data.row_count} ROWS
-            </span>
-          </div>
+      {/* e) Explain Plan Accordion */}
+      {queryPlan && (
+        <motion.div {...staggerItem(0.16)}>
+          <div className="ui-card" style={{ padding: 0, overflow: 'hidden' }}>
+            <button
+              type="button"
+              onClick={() => setShowPlan((s) => !s)}
+              aria-expanded={showPlan}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '12px 18px',
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--text)',
+                fontSize: 'var(--text-sm)',
+                fontWeight: 500,
+                cursor: 'pointer',
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <Zap size={15} strokeWidth={1.75} color="var(--primary)" />
+                <span>SQLite Explain Query Plan</span>
+                <Badge tone="neutral">{queryPlan.steps.length} steps</Badge>
+              </span>
+              <motion.span
+                animate={{ rotate: showPlan ? 180 : 0 }}
+                transition={{ duration: 0.18 }}
+                style={{ display: 'inline-flex', color: 'var(--text-subtle)' }}
+              >
+                <ChevronDown size={16} />
+              </motion.span>
+            </button>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            {data.row_count > 0 && (
-              <div className="table-search-input-3d">
-                <Search size={14} color="var(--text-muted)" />
-                <input
-                  type="text"
-                  placeholder="FILTER ROWS..."
-                  value={tableSearch}
-                  onChange={(e) => setTableSearch(e.target.value)}
-                />
-              </div>
-            )}
+            <AnimatePresence initial={false}>
+              {showPlan && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  style={{ overflow: 'hidden' }}
+                >
+                  <div
+                    style={{
+                      padding: '12px 18px 16px',
+                      borderTop: '1px solid var(--border)',
+                      background: 'var(--surface-2)',
+                    }}
+                  >
+                    <ul
+                      className="mono"
+                      style={{
+                        margin: 0,
+                        paddingLeft: '18px',
+                        fontSize: '12.5px',
+                        color: 'var(--text-muted)',
+                        lineHeight: 1.65,
+                      }}
+                    >
+                      {queryPlan.steps.map((step, idx) => (
+                        <li key={idx}>{step}</li>
+                      ))}
+                    </ul>
+                    {data.generation?.relational_algebra && (
+                      <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}>
+                        <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-subtle)', marginBottom: '4px' }}>
+                          Relational algebra equivalent
+                        </div>
+                        <code
+                          className="mono"
+                          style={{ fontSize: '12.5px', color: 'var(--primary)', wordBreak: 'break-word' }}
+                        >
+                          {data.generation.relational_algebra}
+                        </code>
+                      </div>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </motion.div>
+      )}
 
-            {data.row_count > 0 && (
-              <button className="btn-secondary" onClick={handleExportCSV}>
-                <Download size={14} />
-                <span>EXPORT CSV</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {data.error ? (
-          <div
-            style={{
-              padding: '18px',
-              color: '#ef4444',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '12px',
-              background: 'rgba(239, 68, 68, 0.08)',
-              borderRadius: 'var(--radius-xs)',
-              border: '1px solid rgba(239, 68, 68, 0.2)',
-              fontFamily: 'var(--font-mono)',
-              fontSize: '0.85rem',
-            }}
-          >
-            <AlertTriangle size={20} />
-            <div>EXECUTION ERROR: {data.error}</div>
-          </div>
-        ) : filteredRows.length === 0 ? (
-          <div style={{ padding: '36px', textAlign: 'center', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: '0.85rem' }}>
-            {data.row_count === 0 ? 'ZERO RECORDS MATCHED THE SPECIFIED QUERY.' : 'NO ROWS MATCH CURRENT FILTER.'}
-          </div>
-        ) : (
-          <div className="table-container-3d">
-            <table className="legal-table">
-              <thead>
-                <tr>
-                  {data.columns.map((col) => (
-                    <th key={col}>{col.replace(/_/g, ' ')}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {filteredRows.map((row, idx) => (
-                  <tr key={idx}>
-                    {data.columns.map((col) => (
-                      <td key={col}>
-                        {col === 'status' ? renderStatusBadge(row[col]) : String(row[col] ?? '—')}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      {/* f) Interactive Data Table */}
+      <motion.div {...staggerItem(0.18)}>
+        <DataTable
+          columns={data.columns}
+          rows={data.rows}
+          totalRowCount={data.row_count}
+          title="Case records"
+        />
+      </motion.div>
     </div>
   );
 };
