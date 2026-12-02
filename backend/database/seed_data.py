@@ -1,6 +1,6 @@
 """
 Seed Data Generator for LegalNL2SQL Database
-Creates SQLite database `legal_cases.db` with 1,000+ realistic court records.
+Creates and seeds court records in SQLite or PostgreSQL database.
 """
 
 import os
@@ -8,8 +8,23 @@ import sqlite3
 import random
 from datetime import datetime, timedelta
 
+# Load dotenv if available
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+try:
+    import psycopg2
+    from psycopg2.extras import RealDictCursor
+    HAS_PSYCOPG2 = True
+except ImportError:
+    HAS_PSYCOPG2 = False
+
 DB_PATH = os.path.join(os.path.dirname(__file__), "legal_cases.db")
 SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "schema.sql")
+SCHEMA_PG_PATH = os.path.join(os.path.dirname(__file__), "schema_pg.sql")
 
 random.seed(42)  # Deterministic seed for reproducible benchmarks
 
@@ -54,14 +69,8 @@ JUDGES_DATA = [
 ]
 
 CASE_TYPES = [
-    "Writ Petition",
-    "Criminal Appeal",
-    "Civil Suit",
-    "Special Leave Petition",
-    "Bail Application",
-    "Public Interest Litigation",
-    "Arbitration Petition",
-    "Commercial Appeal"
+    "Writ Petition", "Criminal Appeal", "Civil Suit", "Special Leave Petition",
+    "Bail Application", "Public Interest Litigation", "Arbitration Petition", "Commercial Appeal"
 ]
 
 STATUSES = ["PENDING", "DISPOSED", "ADJOURNED", "RESERVED_FOR_JUDGMENT", "HEARING"]
@@ -108,8 +117,164 @@ ACTS = [
 ]
 
 
-def init_database():
-    """Initializes and seeds the database."""
+def generate_seed_data():
+    """Generates deterministic synthetic datasets for seeding."""
+    random.seed(42)
+    case_ids = []
+    cases_rows = []
+    start_date = datetime(2020, 1, 1)
+
+    for i in range(1, 601):
+        case_type = random.choice(CASE_TYPES)
+        court_id = random.randint(1, len(COURTS))
+        court_judges = [idx + 1 for idx, j in enumerate(JUDGES_DATA) if j[5] == court_id]
+        judge_id = random.choice(court_judges) if court_judges else random.randint(1, len(JUDGES_DATA))
+
+        filing_dt = start_date + timedelta(days=random.randint(0, 1800))
+        reg_dt = filing_dt + timedelta(days=random.randint(2, 20))
+        status = random.choices(STATUSES, weights=[35, 35, 12, 8, 10], k=1)[0]
+        stage = "Judgment Pronouncement" if status == "DISPOSED" else random.choice(STAGES)
+        nature = random.choice(MATTER_NATURES)
+        year = filing_dt.year
+        case_num = f"{case_type[:3].upper()}/{i:04d}/{year}"
+        cnr_num = f"IN{court_id:02d}01{i:06d}{year}"
+
+        cases_rows.append((
+            case_num, cnr_num, court_id, judge_id, case_type,
+            filing_dt.strftime("%Y-%m-%d"), reg_dt.strftime("%Y-%m-%d"),
+            status, stage, nature
+        ))
+        case_ids.append((i, filing_dt, status, judge_id, case_type))
+
+    parties = []
+    for c_id, f_dt, status, judge_id, c_type in case_ids:
+        petitioner_name = random.choice(CORPORATIONS if random.random() > 0.5 else INDIVIDUALS)
+        petitioner_adv = random.choice(ADVOCATES)
+        parties.append((c_id, "PETITIONER", petitioner_name, petitioner_adv, "Delhi"))
+
+        resp_pool = [c for c in CORPORATIONS if c != petitioner_name]
+        respondent_name = random.choice(resp_pool if random.random() > 0.4 else INDIVIDUALS)
+        resp_adv = random.choice([a for a in ADVOCATES if a != petitioner_adv])
+        parties.append((c_id, "RESPONDENT", respondent_name, resp_adv, "Maharashtra"))
+
+    hearings = []
+    purposes = ["Admission", "Final Hearing", "Bail Consideration", "Notice Return", "Arguments", "Interim Relief"]
+    for c_id, f_dt, status, judge_id, c_type in case_ids:
+        num_hearings = random.randint(1, 5)
+        curr_dt = f_dt + timedelta(days=random.randint(15, 45))
+        for h in range(num_hearings):
+            hall = f"Court Hall {random.randint(1, 24)}"
+            purpose = random.choice(purposes)
+            is_last = (h == num_hearings - 1)
+            next_dt = None if (status == "DISPOSED" and is_last) else (curr_dt + timedelta(days=random.randint(14, 60))).strftime("%Y-%m-%d")
+            business = f"Arguments heard on {purpose.lower()}. Matter {'reserved for judgment' if status == 'RESERVED_FOR_JUDGMENT' and is_last else 'adjourned for further consideration'}."
+            hearings.append((c_id, curr_dt.strftime("%Y-%m-%d"), hall, purpose, business, next_dt))
+            curr_dt = curr_dt + timedelta(days=random.randint(20, 60))
+
+    orders = []
+    disposal_natures = ["DISMISSED", "ALLOWED", "QUASHED", "COMPROMISED", "DECREED", "PARTLY_ALLOWED"]
+    for c_id, f_dt, status, judge_id, c_type in case_ids:
+        if status == "DISPOSED":
+            order_dt = f_dt + timedelta(days=random.randint(60, 400))
+            disposal = random.choice(disposal_natures)
+            relief = 1 if disposal in ["ALLOWED", "QUASHED", "DECREED"] else 0
+            summary = f"Case adjudicated on merits. The petition was {disposal.lower()} with detailed directions issued to parties."
+            orders.append((c_id, judge_id, order_dt.strftime("%Y-%m-%d"), "FINAL_JUDGMENT", disposal, summary, relief))
+        elif random.random() < 0.25:
+            order_dt = f_dt + timedelta(days=random.randint(20, 100))
+            order_type = "BAIL_ORDER" if "Bail" in c_type else "INTERIM_STAY"
+            disposal = "ALLOWED" if random.random() > 0.4 else "DISMISSED"
+            relief = 1 if disposal == "ALLOWED" else 0
+            summary = f"Interim application considered. {order_type.replace('_', ' ').title()} was {disposal.lower()} until next hearing."
+            orders.append((c_id, judge_id, order_dt.strftime("%Y-%m-%d"), order_type, disposal, summary, relief))
+
+    case_acts = []
+    for c_id, f_dt, status, judge_id, c_type in case_ids:
+        num_acts = random.randint(1, 2)
+        chosen_acts = random.sample(ACTS, num_acts)
+        for act, sec, desc in chosen_acts:
+            case_acts.append((c_id, act, sec, desc))
+
+    return cases_rows, parties, hearings, orders, case_acts
+
+
+def seed_postgres(host="127.0.0.1", port=5432, dbname="LexiSQL", user="postgres", password=""):
+    """Seeds PostgreSQL database."""
+    if not HAS_PSYCOPG2:
+        raise RuntimeError("psycopg2 package is not installed. Please install psycopg2-binary.")
+
+    # 1. Connect to default postgres DB to create target DB if it doesn't exist
+    try:
+        root_conn = psycopg2.connect(dbname="postgres", user=user, password=password, host=host, port=port)
+        root_conn.autocommit = True
+        cur = root_conn.cursor()
+        cur.execute(f"SELECT 1 FROM pg_database WHERE datname = %s;", (dbname,))
+        if not cur.fetchone():
+            cur.execute(f'CREATE DATABASE "{dbname}";')
+            print(f"Created PostgreSQL database '{dbname}'")
+        root_conn.close()
+    except Exception as e:
+        print(f"Notice: Target database connection attempt direct to '{dbname}': {e}")
+
+    # 2. Connect to target database
+    conn = psycopg2.connect(dbname=dbname, user=user, password=password, host=host, port=port)
+    conn.autocommit = True
+    cur = conn.cursor()
+
+    # Drop existing tables for clean seed
+    for tbl in ["acts_sections", "orders_judgments", "hearings", "parties", "cases", "judges", "courts"]:
+        cur.execute(f"DROP TABLE IF EXISTS {tbl} CASCADE;")
+
+    # Load & execute Postgres DDL
+    with open(SCHEMA_PG_PATH, "r", encoding="utf-8") as f:
+        schema_sql = f.read()
+
+    cur.execute(schema_sql)
+
+    cases_rows, parties, hearings, orders, case_acts = generate_seed_data()
+
+    # Insert Data using %s placeholders
+    cur.executemany("INSERT INTO courts (name, jurisdiction, state, court_type, established_year) VALUES (%s, %s, %s, %s, %s);", COURTS)
+    cur.executemany("INSERT INTO judges (name, designation, appointment_date, retirement_date, status, court_id) VALUES (%s, %s, %s, %s, %s, %s);", JUDGES_DATA)
+    cur.executemany("""
+        INSERT INTO cases (case_number, cnr_number, court_id, judge_id, case_type, filing_date, registration_date, status, stage, matter_nature)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+    """, cases_rows)
+    cur.executemany("INSERT INTO parties (case_id, party_type, name, advocate_name, state) VALUES (%s, %s, %s, %s, %s);", parties)
+    cur.executemany("INSERT INTO hearings (case_id, hearing_date, court_hall, purpose_of_hearing, business_recorded, next_hearing_date) VALUES (%s, %s, %s, %s, %s, %s);", hearings)
+    cur.executemany("INSERT INTO orders_judgments (case_id, judge_id, order_date, order_type, disposal_nature, verdict_summary, relief_granted) VALUES (%s, %s, %s, %s, %s, %s, %s);", orders)
+    cur.executemany("INSERT INTO acts_sections (case_id, act_name, section_number, description) VALUES (%s, %s, %s, %s);", case_acts)
+
+    counts = {}
+    for table in ["courts", "judges", "cases", "parties", "hearings", "orders_judgments", "acts_sections"]:
+        cur.execute(f"SELECT count(*) FROM {table};")
+        counts[table] = cur.fetchone()[0]
+
+    conn.close()
+    return counts
+
+
+def init_database(engine="auto"):
+    """Initializes and seeds database (PostgreSQL or SQLite)."""
+    pg_pass = os.getenv("POSTGRES_PASSWORD")
+    pg_host = os.getenv("POSTGRES_HOST", "127.0.0.1")
+    pg_port = int(os.getenv("POSTGRES_PORT", "5432"))
+    pg_db = os.getenv("POSTGRES_DB", "LexiSQL")
+    pg_user = os.getenv("POSTGRES_USER", "postgres")
+    preferred_engine = os.getenv("DB_ENGINE", engine).lower()
+
+    if (preferred_engine in ["postgres", "postgresql"] or pg_pass is not None) and HAS_PSYCOPG2:
+        try:
+            print(f"Initializing & seeding PostgreSQL database '{pg_db}' at {pg_host}:{pg_port}...")
+            counts = seed_postgres(host=pg_host, port=pg_port, dbname=pg_db, user=pg_user, password=pg_pass or "")
+            print("PostgreSQL Database seeding completed successfully:")
+            for tbl, cnt in counts.items():
+                print(f" - {tbl:16}: {cnt} records")
+            return "postgresql", counts
+        except Exception as e:
+            print(f"PostgreSQL initialization failed ({e}). Falling back to SQLite...")
+
+    # Fallback to SQLite
     if os.path.exists(DB_PATH):
         try:
             os.remove(DB_PATH)
@@ -124,177 +289,30 @@ def init_database():
 
     cursor.executescript(schema_sql)
 
-    # 1. Insert Courts
+    cases_rows, parties, hearings, orders, case_acts = generate_seed_data()
+
+    cursor.executemany("INSERT INTO courts (name, jurisdiction, state, court_type, established_year) VALUES (?, ?, ?, ?, ?)", COURTS)
+    cursor.executemany("INSERT INTO judges (name, designation, appointment_date, retirement_date, status, court_id) VALUES (?, ?, ?, ?, ?, ?)", JUDGES_DATA)
     cursor.executemany("""
-        INSERT INTO courts (name, jurisdiction, state, court_type, established_year)
-        VALUES (?, ?, ?, ?, ?)
-    """, COURTS)
-
-    # 2. Insert Judges
-    cursor.executemany("""
-        INSERT INTO judges (name, designation, appointment_date, retirement_date, status, court_id)
-        VALUES (?, ?, ?, ?, ?, ?)
-    """, JUDGES_DATA)
-
-    # 3. Generate 600 Cases
-    case_ids = []
-    start_date = datetime(2020, 1, 1)
-
-    for i in range(1, 601):
-        case_type = random.choice(CASE_TYPES)
-        court_id = random.randint(1, len(COURTS))
-        # Find judges belonging to this court, or fallback to any judge
-        court_judges = [idx + 1 for idx, j in enumerate(JUDGES_DATA) if j[5] == court_id]
-        judge_id = random.choice(court_judges) if court_judges else random.randint(1, len(JUDGES_DATA))
-
-        filing_dt = start_date + timedelta(days=random.randint(0, 1800))
-        reg_dt = filing_dt + timedelta(days=random.randint(2, 20))
-        
-        status = random.choices(
-            STATUSES,
-            weights=[35, 35, 12, 8, 10],  # higher weights for PENDING & DISPOSED
-            k=1
-        )[0]
-        
-        stage = "Judgment Pronouncement" if status == "DISPOSED" else random.choice(STAGES)
-        nature = random.choice(MATTER_NATURES)
-        year = filing_dt.year
-        case_num = f"{case_type[:3].upper()}/{i:04d}/{year}"
-        cnr_num = f"IN{court_id:02d}01{i:06d}{year}"
-
-        cursor.execute("""
-            INSERT INTO cases (case_number, cnr_number, court_id, judge_id, case_type, filing_date, registration_date, status, stage, matter_nature)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            case_num,
-            cnr_num,
-            court_id,
-            judge_id,
-            case_type,
-            filing_dt.strftime("%Y-%m-%d"),
-            reg_dt.strftime("%Y-%m-%d"),
-            status,
-            stage,
-            nature
-        ))
-        case_ids.append((i, filing_dt, status, judge_id, case_type))
-
-    # 4. Insert Parties (Petitioners & Respondents)
-    parties = []
-    for c_id, f_dt, status, judge_id, c_type in case_ids:
-        # Petitioner
-        petitioner_name = random.choice(CORPORATIONS if random.random() > 0.5 else INDIVIDUALS)
-        petitioner_adv = random.choice(ADVOCATES)
-        parties.append((c_id, "PETITIONER", petitioner_name, petitioner_adv, "Delhi"))
-
-        # Respondent
-        resp_pool = [c for c in CORPORATIONS if c != petitioner_name]
-        respondent_name = random.choice(resp_pool if random.random() > 0.4 else INDIVIDUALS)
-        resp_adv = random.choice([a for a in ADVOCATES if a != petitioner_adv])
-        parties.append((c_id, "RESPONDENT", respondent_name, resp_adv, "Maharashtra"))
-
-    cursor.executemany("""
-        INSERT INTO parties (case_id, party_type, name, advocate_name, state)
-        VALUES (?, ?, ?, ?, ?)
-    """, parties)
-
-    # 5. Insert Hearings (2 to 5 hearings per case)
-    hearings = []
-    purposes = ["Admission", "Final Hearing", "Bail Consideration", "Notice Return", "Arguments", "Interim Relief"]
-    for c_id, f_dt, status, judge_id, c_type in case_ids:
-        num_hearings = random.randint(1, 5)
-        curr_dt = f_dt + timedelta(days=random.randint(15, 45))
-        for h in range(num_hearings):
-            hall = f"Court Hall {random.randint(1, 24)}"
-            purpose = random.choice(purposes)
-            is_last = (h == num_hearings - 1)
-            next_dt = None if (status == "DISPOSED" and is_last) else (curr_dt + timedelta(days=random.randint(14, 60))).strftime("%Y-%m-%d")
-            business = f"Arguments heard on {purpose.lower()}. Matter {'reserved for judgment' if status == 'RESERVED_FOR_JUDGMENT' and is_last else 'adjourned for further consideration'}."
-
-            hearings.append((
-                c_id,
-                curr_dt.strftime("%Y-%m-%d"),
-                hall,
-                purpose,
-                business,
-                next_dt
-            ))
-            curr_dt = curr_dt + timedelta(days=random.randint(20, 60))
-
-    cursor.executemany("""
-        INSERT INTO hearings (case_id, hearing_date, court_hall, purpose_of_hearing, business_recorded, next_hearing_date)
-        VALUES (?, ?, ?, ?, ?, ?)
-    """, hearings)
-
-    # 6. Insert Orders & Judgments (for Disposed cases + some Interim Orders)
-    orders = []
-    disposal_natures = ["DISMISSED", "ALLOWED", "QUASHED", "COMPROMISED", "DECREED", "PARTLY_ALLOWED"]
-    for c_id, f_dt, status, judge_id, c_type in case_ids:
-        if status == "DISPOSED":
-            order_dt = f_dt + timedelta(days=random.randint(60, 400))
-            disposal = random.choice(disposal_natures)
-            relief = 1 if disposal in ["ALLOWED", "QUASHED", "DECREED"] else 0
-            summary = f"Case adjudicated on merits. The petition was {disposal.lower()} with detailed directions issued to parties."
-            orders.append((
-                c_id,
-                judge_id,
-                order_dt.strftime("%Y-%m-%d"),
-                "FINAL_JUDGMENT",
-                disposal,
-                summary,
-                relief
-            ))
-        elif random.random() < 0.25:
-            # Interim stay or bail order on pending case
-            order_dt = f_dt + timedelta(days=random.randint(20, 100))
-            order_type = "BAIL_ORDER" if "Bail" in c_type else "INTERIM_STAY"
-            disposal = "ALLOWED" if random.random() > 0.4 else "DISMISSED"
-            relief = 1 if disposal == "ALLOWED" else 0
-            summary = f"Interim application considered. {order_type.replace('_', ' ').title()} was {disposal.lower()} until next hearing."
-            orders.append((
-                c_id,
-                judge_id,
-                order_dt.strftime("%Y-%m-%d"),
-                order_type,
-                disposal,
-                summary,
-                relief
-            ))
-
-    cursor.executemany("""
-        INSERT INTO orders_judgments (case_id, judge_id, order_date, order_type, disposal_nature, verdict_summary, relief_granted)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-    """, orders)
-
-    # 7. Insert Acts & Sections
-    case_acts = []
-    for c_id, f_dt, status, judge_id, c_type in case_ids:
-        # Assign 1 to 2 applicable acts
-        num_acts = random.randint(1, 2)
-        chosen_acts = random.sample(ACTS, num_acts)
-        for act, sec, desc in chosen_acts:
-            case_acts.append((c_id, act, sec, desc))
-
-    cursor.executemany("""
-        INSERT INTO acts_sections (case_id, act_name, section_number, description)
-        VALUES (?, ?, ?, ?)
-    """, case_acts)
+        INSERT INTO cases (case_number, cnr_number, court_id, judge_id, case_type, filing_date, registration_date, status, stage, matter_nature)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, cases_rows)
+    cursor.executemany("INSERT INTO parties (case_id, party_type, name, advocate_name, state) VALUES (?, ?, ?, ?, ?)", parties)
+    cursor.executemany("INSERT INTO hearings (case_id, hearing_date, court_hall, purpose_of_hearing, business_recorded, next_hearing_date) VALUES (?, ?, ?, ?, ?, ?)", hearings)
+    cursor.executemany("INSERT INTO orders_judgments (case_id, judge_id, order_date, order_type, disposal_nature, verdict_summary, relief_granted) VALUES (?, ?, ?, ?, ?, ?, ?)", orders)
+    cursor.executemany("INSERT INTO acts_sections (case_id, act_name, section_number, description) VALUES (?, ?, ?, ?)", case_acts)
 
     conn.commit()
 
-    # Verify counts
     counts = {}
     for table in ["courts", "judges", "cases", "parties", "hearings", "orders_judgments", "acts_sections"]:
         cursor.execute(f"SELECT count(*) FROM {table}")
         counts[table] = cursor.fetchone()[0]
 
     conn.close()
-    return counts
+    return "sqlite", counts
 
 
 if __name__ == "__main__":
-    print(f"Initializing and seeding database at {DB_PATH}...")
-    counts = init_database()
-    print("Database seeding completed successfully:")
-    for tbl, cnt in counts.items():
-        print(f" - {tbl:16}: {cnt} records")
+    eng, counts = init_database()
+    print(f"Engine: {eng}, Counts: {counts}")

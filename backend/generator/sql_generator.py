@@ -261,7 +261,7 @@ LIMIT 50"""
             elif is_pending:
                 status_clause = " AND c.status = 'PENDING'" if use_glossary else " AND c.status = 'open'"
 
-            year_clause = f" AND strftime('%Y', c.filing_date) = '{year}'" if year else ""
+            year_clause = f" AND c.filing_date LIKE '{year}%'" if year else ""
 
             return f"""SELECT c.case_number, c.case_type, c.filing_date, c.status, c.stage, ct.name AS court_name
 FROM cases c
@@ -323,7 +323,7 @@ LIMIT 50"""
 
             return f"""SELECT case_number, case_type, filing_date, status, stage, matter_nature
 FROM cases
-WHERE strftime('%Y', filing_date) = '{year}'{status_clause}
+WHERE filing_date LIKE '{year}%'{status_clause}
 ORDER BY filing_date DESC
 LIMIT 50"""
 

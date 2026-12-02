@@ -23,13 +23,19 @@ from execution.db_executor import executor
 from research.benchmark import benchmark
 
 
+from database.seed_data import init_database
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Ensure database exists
-    db_path = executor.db_path
-    if not os.path.exists(db_path):
-        from database.seed_data import init_database
-        init_database()
+    # Ensure database exists & is seeded
+    init_database()
     yield
 
 
@@ -65,14 +71,17 @@ class DirectSQLRequest(BaseModel):
 
 @app.get("/api/health")
 def health_check():
-    """Returns database status, record counts, and engine health."""
+    """Returns database status, engine type, record counts, and health."""
     counts = {}
+    engine_used = "unknown"
     try:
         conn = executor.get_connection()
+        engine_used = executor.get_engine_type(conn)
         cur = conn.cursor()
         for tbl in ["courts", "judges", "cases", "parties", "hearings", "orders_judgments", "acts_sections"]:
             cur.execute(f"SELECT count(*) FROM {tbl}")
-            counts[tbl] = cur.fetchone()[0]
+            row = cur.fetchone()
+            counts[tbl] = row[0] if isinstance(row, (list, tuple)) else list(row.values())[0]
         conn.close()
         db_status = "connected"
     except Exception as e:
@@ -80,11 +89,13 @@ def health_check():
 
     return {
         "status": "healthy",
-        "database": db_status,
+        "database_engine": engine_used,
+        "database_status": db_status,
         "table_counts": counts,
         "rag_glossary_terms": len(retriever.glossary_data),
         "timestamp": time.time()
     }
+
 
 
 @app.post("/api/query")

@@ -1,13 +1,28 @@
 """
 Database Execution & Profiling Layer for LegalNL2SQL
-Executes validated queries against the legal database, measures latency,
-and analyzes EXPLAIN QUERY PLAN to evaluate index performance.
+Executes validated queries against PostgreSQL or SQLite, measures latency,
+and analyzes EXPLAIN query plans to evaluate index performance.
 """
 
 import os
 import sqlite3
 import time
+import json
 from typing import Dict, Any, List, Optional
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+try:
+    import psycopg2
+    import psycopg2.extensions
+    from psycopg2.extras import RealDictCursor
+    HAS_PSYCOPG2 = True
+except ImportError:
+    HAS_PSYCOPG2 = False
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "database", "legal_cases.db")
 
@@ -17,46 +32,116 @@ class DBExecutor:
         self.db_path = db_path
 
     def get_connection(self):
+        """
+        Returns a database connection (PostgreSQL or SQLite).
+        Prefers PostgreSQL if DB_ENGINE='postgresql' or POSTGRES_PASSWORD is set and psycopg2 is available.
+        """
+        preferred_engine = os.getenv("DB_ENGINE", "auto").lower()
+        pg_pass = os.getenv("POSTGRES_PASSWORD")
+        pg_host = os.getenv("POSTGRES_HOST", "127.0.0.1")
+        pg_port = int(os.getenv("POSTGRES_PORT", "5432"))
+        pg_db = os.getenv("POSTGRES_DB", "LexiSQL")
+        pg_user = os.getenv("POSTGRES_USER", "postgres")
+
+        if (preferred_engine in ["postgres", "postgresql"] or pg_pass is not None) and HAS_PSYCOPG2:
+            try:
+                conn = psycopg2.connect(
+                    dbname=pg_db,
+                    user=pg_user,
+                    password=pg_pass or "",
+                    host=pg_host,
+                    port=pg_port,
+                    cursor_factory=RealDictCursor
+                )
+                return conn
+            except Exception as e:
+                print(f"PostgreSQL connection error: {e}. Falling back to SQLite...")
+
+        # SQLite Fallback
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         return conn
 
-    def explain_query_plan(self, conn: sqlite3.Connection, sql: str) -> Dict[str, Any]:
+    def get_engine_type(self, conn: Any) -> str:
+        if HAS_PSYCOPG2 and isinstance(conn, psycopg2.extensions.connection):
+            return "postgresql"
+        return "sqlite"
+
+    def explain_query_plan(self, conn: Any, sql: str) -> Dict[str, Any]:
         """
-        Runs EXPLAIN QUERY PLAN and analyzes index vs full table scan usage.
+        Runs EXPLAIN query plan analysis for SQLite or PostgreSQL.
         """
+        engine_type = self.get_engine_type(conn)
         try:
             cursor = conn.cursor()
-            explain_cursor = cursor.execute(f"EXPLAIN QUERY PLAN {sql}")
-            plan_rows = explain_cursor.fetchall()
 
-            steps = []
-            used_indexes = []
-            table_scans = []
+            if engine_type == "postgresql":
+                cursor.execute(f"EXPLAIN (FORMAT JSON) {sql}")
+                plan_raw = cursor.fetchone()
+                if isinstance(plan_raw, dict):
+                    plan_data = list(plan_raw.values())[0]
+                elif hasattr(plan_raw, "__getitem__"):
+                    plan_data = plan_raw[0]
+                else:
+                    plan_data = plan_raw
 
-            for row in plan_rows:
-                # Row format: (id, parent, notused, detail)
-                detail = row["detail"] if isinstance(row, sqlite3.Row) else str(row)
-                steps.append(detail)
+                plan_json_str = json.dumps(plan_data, indent=2)
+                plan_str_upper = plan_json_str.upper()
 
-                if "USING INDEX" in detail.upper() or "USING COVERING INDEX" in detail.upper():
-                    used_indexes.append(detail)
-                elif "SCAN" in detail.upper():
-                    table_scans.append(detail)
+                used_indexes = []
+                table_scans = []
 
-            total_accesses = len(used_indexes) + len(table_scans)
-            index_utilization = round((len(used_indexes) / total_accesses * 100), 1) if total_accesses > 0 else 100.0
+                if "INDEX SCAN" in plan_str_upper or "INDEX ONLY SCAN" in plan_str_upper or "BITMAP INDEX SCAN" in plan_str_upper:
+                    used_indexes.append("PostgreSQL Index Scan Detected")
+                if "SEQ SCAN" in plan_str_upper:
+                    table_scans.append("PostgreSQL Sequential Table Scan Detected")
 
-            return {
-                "steps": steps,
-                "used_indexes": used_indexes,
-                "table_scans": table_scans,
-                "index_utilization_pct": index_utilization,
-                "has_index_hit": len(used_indexes) > 0,
-                "is_efficient": len(table_scans) == 0 or len(used_indexes) > 0
-            }
+                total_accesses = len(used_indexes) + len(table_scans)
+                index_utilization = round((len(used_indexes) / total_accesses * 100), 1) if total_accesses > 0 else 100.0
+
+                return {
+                    "engine": "postgresql",
+                    "steps": [line.strip() for line in plan_json_str.split("\n") if "Node Type" in line or "Relation Name" in line or "Index Name" in line],
+                    "used_indexes": used_indexes,
+                    "table_scans": table_scans,
+                    "index_utilization_pct": index_utilization,
+                    "has_index_hit": len(used_indexes) > 0,
+                    "is_efficient": len(table_scans) == 0 or len(used_indexes) > 0
+                }
+            else:
+                # SQLite
+                explain_cursor = cursor.execute(f"EXPLAIN QUERY PLAN {sql}")
+                plan_rows = explain_cursor.fetchall()
+
+                steps = []
+                used_indexes = []
+                table_scans = []
+
+                for row in plan_rows:
+                    detail = row["detail"] if isinstance(row, sqlite3.Row) else str(row)
+                    steps.append(detail)
+
+                    if "USING INDEX" in detail.upper() or "USING COVERING INDEX" in detail.upper():
+                        used_indexes.append(detail)
+                    elif "SCAN" in detail.upper():
+                        table_scans.append(detail)
+
+                total_accesses = len(used_indexes) + len(table_scans)
+                index_utilization = round((len(used_indexes) / total_accesses * 100), 1) if total_accesses > 0 else 100.0
+
+                return {
+                    "engine": "sqlite",
+                    "steps": steps,
+                    "used_indexes": used_indexes,
+                    "table_scans": table_scans,
+                    "index_utilization_pct": index_utilization,
+                    "has_index_hit": len(used_indexes) > 0,
+                    "is_efficient": len(table_scans) == 0 or len(used_indexes) > 0
+                }
+
         except Exception as e:
             return {
+                "engine": engine_type,
                 "steps": [f"Could not compute EXPLAIN plan: {str(e)}"],
                 "used_indexes": [],
                 "table_scans": [],
@@ -73,13 +158,11 @@ class DBExecutor:
         if count == 0:
             return f"No judicial records were found matching: '{question}'. The database returned zero rows."
 
-        # If it's an aggregation with single row
-        if count == 1 and any("count" in k.lower() for k in rows[0].keys()):
+        if count == 1 and any("count" in str(k).lower() for k in rows[0].keys()):
             val = list(rows[0].values())[0]
             metric_name = list(rows[0].keys())[0].replace("_", " ").title()
             return f"Query returned a total of {val:,} for {metric_name}."
 
-        # Grouping / ranking
         if any("total_cases" in r for r in rows):
             top = rows[0]
             name = top.get("judge_name") or top.get("court_name") or "Top entity"
@@ -97,6 +180,7 @@ class DBExecutor:
 
         try:
             conn = self.get_connection()
+            engine_type = self.get_engine_type(conn)
             cursor = conn.cursor()
 
             # Profile Query Plan
@@ -108,15 +192,31 @@ class DBExecutor:
             results = cursor.fetchall()
             exec_duration_ms = round((time.perf_counter() - exec_start) * 1000, 3)
 
-            # Format rows
-            columns = [col[0] for col in cursor.description] if cursor.description else []
-            formatted_rows = [dict(row) for row in results]
-            total_duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+            # Format rows safely
+            formatted_rows = []
+            if engine_type == "postgresql":
+                columns = [col.name for col in cursor.description] if cursor.description else []
+                for row in results:
+                    row_dict = dict(row)
+                    for k, v in row_dict.items():
+                        if hasattr(v, "isoformat"):
+                            row_dict[k] = v.isoformat()
+                    formatted_rows.append(row_dict)
+            else:
+                columns = [col[0] for col in cursor.description] if cursor.description else []
+                for row in results:
+                    row_dict = dict(row)
+                    for k, v in row_dict.items():
+                        if hasattr(v, "isoformat"):
+                            row_dict[k] = v.isoformat()
+                    formatted_rows.append(row_dict)
 
+            total_duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
             summary = self.generate_plain_english_summary(question, sql, formatted_rows)
 
             return {
                 "success": True,
+                "engine": engine_type,
                 "columns": columns,
                 "rows": formatted_rows,
                 "row_count": len(formatted_rows),
@@ -131,6 +231,7 @@ class DBExecutor:
             total_duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
             return {
                 "success": False,
+                "engine": self.get_engine_type(conn) if conn else "unknown",
                 "columns": [],
                 "rows": [],
                 "row_count": 0,
