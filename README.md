@@ -1,143 +1,60 @@
-# LexiSQL: Natural Language to Legal Database Query System
+# LexiSQL
 
-> **DBMS Course Project & Research Contribution**  
-> An AI-powered Natural Language to SQL generation system for legal databases using **RAG (Retrieval-Augmented Generation)** grounded in database schemas and domain-specific legal glossaries.
+LexiSQL is a local natural-language-to-SQL and research workspace for a judicial SQLite schema. It retrieves schema and glossary evidence, asks for clarification when it detects an unresolved choice, and executes supported plans as parameterized SQL. Optional model adapters handle questions outside the local planner's supported patterns.
 
----
+The checked-in database contains 600 synthetic cases and 4,876 records. Some names in this historical fixture refer to real people or institutions. All case associations and outcomes in the fixture are fictional. New datasets use fictional names.
 
-## ⚖️ Problem Statement
+## Start locally
 
-Legal professionals routinely need to query case records, presiding judges, and court hearing schedules. However:
-1. Writing raw SQL requires technical expertise that legal professionals typically lack.
-2. Existing judicial management systems only provide rigid, predefined filter forms that cannot handle ad-hoc or complex multi-table queries.
+Use Python 3.11 or newer and Node.js 20.19+ within Node 20, or 22.12+. On Windows, run `run.bat` from the repository. It starts the API at `127.0.0.1:8000` and the Vite app at `127.0.0.1:5173`.
 
-**LegalNL2SQL** bridges this gap by enabling non-technical users to query judicial databases directly in plain English, translating questions into accurate, performant, read-only SQL queries.
+For manual startup, run:
 
----
-
-## 🔬 Research Contributions
-
-This project provides empirical research and benchmarking across three key axes:
-
-1. **SQL Generation Accuracy Across Query Classifications**:
-   - Simple & Compound Filters (e.g. status, case type, court type)
-   - Temporal & Date Range Queries (e.g. filed in 2023, scheduled on cause list)
-   - Multi-Table Relational Joins (e.g. judges joined with cases, courts, and advocate representation)
-   - Aggregations & Analytics (e.g. cases per court, case distribution per judge, status breakdown)
-
-2. **Ablation Study: Legal Glossary RAG vs. Schema-Only Retrieval**:
-   - **Baseline (Schema-Only RAG)**: Provides LLM only with table names, column descriptions, and foreign keys.
-   - **Proposed (Schema + Legal Glossary RAG)**: Injects domain-specific legal terminology mappings (e.g., *"disposed"* $\rightarrow$ `status = 'DISPOSED'`, *"quashed"* $\rightarrow$ `disposal_nature = 'QUASHED'`, *"interim stay"* $\rightarrow$ `order_type = 'INTERIM_STAY' AND relief_granted = 1`).
-   - **Ablation Findings**: Adding the legal glossary delivers a **+33.3% net accuracy gain** overall, jumping from **20% to 100% on domain filter queries**.
-
-3. **Execution Efficiency & Query Plan Profiling**:
-   - Real-time latency measurement on indexed database tables.
-   - Index hit analysis via `EXPLAIN QUERY PLAN` verifying index scans vs. full table scans.
-   - Average query execution latency of **< 1 ms** on SQLite.
-
----
-
-## 🏛️ System Architecture
-
-```
-User Question (Plain English)
-            │
-            ▼
-┌─────────────────────────────────────────┐
-│        1. User Interface (Web)          │
-│ React + TypeScript + Glassmorphic UI    │
-└───────────────────┬─────────────────────┘
-                    │
-                    ▼
-┌─────────────────────────────────────────┐
-│     2. Retrieval Layer (RAG)            │
-│  - Schema DDL & Foreign Key Extractor   │
-│  - Legal Domain Glossary Retriever      │
-│  - Ablation Toggle (Baseline/Proposed)  │
-└───────────────────┬─────────────────────┘
-                    │
-                    ▼
-┌─────────────────────────────────────────┐
-│     3. Generation Layer (LLM)           │
-│  - Prompt Grounding Engine              │
-│  - Knowledge-Grounded SQL Generator     │
-│  - SQL AST Validator (Read-Only Guard)  │
-└───────────────────┬─────────────────────┘
-                    │
-                    ▼
-┌─────────────────────────────────────────┐
-│     4. Execution Layer (DBMS)           │
-│  - SQLite Database (4,800+ Records)     │
-│  - EXPLAIN QUERY PLAN Profiler          │
-│  - Execution Latency Measurement        │
-└───────────────────┬─────────────────────┘
-                    │
-                    ▼
-┌─────────────────────────────────────────┐
-│     5. Response Layer                   │
-│  - Plain-English Legal Summary          │
-│  - Syntax-Highlighted SQL Code Block    │
-│  - Interactive Results Table & CSV Export│
-└─────────────────────────────────────────┘
-```
-
----
-
-## 🗄️ Database Schema
-
-The database (`backend/database/legal_cases.db`) models a comprehensive court information system:
-
-| Table | Description | Records Seeded |
-| :--- | :--- | :--- |
-| `courts` | National, High, District Courts, & Tribunals | 10 |
-| `judges` | Presiding judicial officers, designations, appointments | 24 |
-| `cases` | Case dockets, types, CNR numbers, filing dates, statuses | 600 |
-| `parties` | Petitioners, respondents, advocates, states | 1,200 |
-| `hearings` | Listing dates, court halls, purposes, next dates | 1,825 |
-| `orders_judgments` | Final verdicts, interim stays, bail orders, relief flags | 318 |
-| `acts_sections` | IPC, CrPC, CPC, and Constitutional article citations | 899 |
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-- Python 3.11+
-- Node.js 18+ and npm
-
-### 1. Launch with One Click (Windows)
-Double-click `run.bat` or run:
 ```powershell
-.\run.bat
+python -m pip install -r backend/requirements.txt
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-### 2. Manual Start
+In a second terminal:
 
-**Backend**:
-```bash
-py -3.11 -m uvicorn backend.main:app --port 8000 --reload
+```powershell
+npm --prefix frontend ci
+npm --prefix frontend run dev -- --host 127.0.0.1
 ```
-API Documentation: `http://127.0.0.1:8000/docs`
 
-**Frontend**:
-```bash
-cd frontend
-npm install
-npm run dev
+The local planner and reference engine work without API credentials. For more complex queries, use Ollama with an installed model, or configure a supported API provider. Vite proxies `/api` to the backend. For a production frontend build, route `/api` to FastAPI at the reverse proxy or configure `VITE_API_BASE` and the matching backend CORS origin.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `LEXISQL_DATABASE`, `LEXISQL_DATASET_DIRECTORY` | Active database and directory for generated snapshots |
+| `LEXISQL_REQUIRE_READ_AUTH`, `LEXISQL_ACCESS_TOKENS` | Read protection and JSON bearer credential registry |
+| `LEXISQL_CORS_ORIGINS` | Comma-separated allowed browser origins |
+| `LEXISQL_ROW_LIMIT`, `LEXISQL_RESULT_BYTES`, `LEXISQL_QUERY_TIMEOUT_MS`, `LEXISQL_VM_STEPS` | Read-side resource budgets |
+| `OLLAMA_URL`, `OLLAMA_MODEL`, `LEXISQL_EMBEDDING_MODEL` | Local generation and optional Ollama embeddings |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL` | OpenAI-compatible model settings |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Gemini model settings |
+| `LEXISQL_CORRECTION_ATTEMPTS` | Maximum number of model correction turns |
+
+Set variables in the environment of the backend process. Guard credentials and approved data as described in the [threat model](docs/SECURITY.md). The bundled local demo allows anonymous reads. Generated datasets and imports can be managed through protected API operations.
+
+## Workspaces
+
+- **Query Intelligence** supports follow-up refinements, plan previews, a read-only SQL editor, CSV export, and actual execution diagnostics.
+- **Research Laboratory** configures model conditions, snapshots, comparisons and exports. Use the research CLI for full-split runs.
+- **Judicial Knowledge Explorer** browses foreign-key relationships, glossary evidence, and statutory provenance.
+- **Database Observatory** measures a fixed workload and shows actual SQLite plans.
+- **Stenography Studio** extracts explicit transcript fields into editable drafts and records an approved order after separate human review.
+- **Data Management** creates fictional snapshots and validates authorized CSV, JSON, and structured document exports.
+
+## Verify and reproduce
+
+```powershell
+python -m pip install pytest
+python -m pytest -q backend/tests
+npm --prefix frontend run build
+npm --prefix frontend run lint
+python -m backend.database.datasets datasets/evaluation.db --profile small --seed 2026
+python -m backend.research.experiment --provider ollama --snapshot backend/database/legal_cases.db --snapshot datasets/evaluation.db --record-prompts --out experiments/local/reproduction
 ```
-Web Application: `http://127.0.0.1:5173`
 
----
-
-## 📊 Benchmark Results Summary
-
-| Query Category | Schema-Only Accuracy | Schema + Legal Glossary | Net Gain |
-| :--- | :---: | :---: | :---: |
-| **Filters** | 20.0% | 100.0% | **+80.0%** |
-| **Date Ranges** | 50.0% | 100.0% | **+50.0%** |
-| **Joins** | 100.0% | 100.0% | 0.0% |
-| **Aggregations** | 100.0% | 100.0% | 0.0% |
-| **Overall** | **66.7%** | **100.0%** | **+33.3%** |
-
-- **Average Query Latency**: ~0.4 - 0.7 ms
-- **Index Hit Rate**: 100% on status, filing date, and relational lookups
+The repository includes a [user guide](USER_MANUAL.md), [architecture and API overview](docs/ARCHITECTURE.md), [research methodology and results](docs/RESEARCH.md), and [implementation status](IMPLEMENTATION_STATUS.md). The PDF manuals in the repository describe the original prototype.

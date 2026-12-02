@@ -1,159 +1,20 @@
-"""
-SQL Generation Layer for LegalNL2SQL
-Converts natural language + retrieved schema and legal glossary into validated SQL.
-Supports Ollama, external LLM APIs, and a robust offline rule/pattern generator.
-"""
+"""Deterministic SQL rules retained as an offline reference."""
 
-import os
 import re
-import json
-import time
-import httpx
-from typing import Dict, Any, Optional, Tuple
+from typing import Optional, Tuple
 
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
-DEFAULT_OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3")
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-
-FORBIDDEN_KEYWORDS = [
-    "INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE", 
-    "EXEC", "CREATE", "GRANT", "REVOKE", "REPLACE", "PRAGMA", "ATTACH"
-]
-
-SYSTEM_PROMPT = """You are an expert Legal SQL Engineer specializing in judicial database queries.
-Your task is to convert a legal professional's natural language question into an accurate, safe SQL query.
-
-Rules:
-1. ONLY return a single valid SELECT query.
-2. Never produce INSERT, UPDATE, DELETE, DROP, or ALTER statements.
-3. Use the provided Database Schema and Legal Glossary mappings strictly.
-4. When filtering on statuses, dates, or legal concepts, always use the exact column names and values defined in the glossary.
-5. Formulate standard SQL (compatible with SQLite).
-6. Join tables accurately using explicit JOIN ... ON clauses.
-7. Wrap your SQL in ```sql ... ``` code fence.
-"""
+from backend.validation.sql_policy import QueryError, validate_sql
 
 
 class SQLGenerator:
-    def __init__(self):
-        pass
-
-    def build_prompt(self, query: str, schema_context: str, glossary_context: str = "") -> str:
-        prompt_parts = [
-            SYSTEM_PROMPT,
-            "\n=== DATABASE SCHEMA ===",
-            schema_context
-        ]
-
-        if glossary_context:
-            prompt_parts.extend([
-                "\n=== LEGAL DOMAIN GLOSSARY & SYNONYMS ===",
-                glossary_context
-            ])
-
-        prompt_parts.extend([
-            "\n=== USER QUESTION ===",
-            f"Question: {query}",
-            "\nGenerate the SQL query:"
-        ])
-
-        return "\n".join(prompt_parts)
-
     def sanitize_and_validate_sql(self, raw_sql: str) -> Tuple[bool, str, Optional[str]]:
-        """
-        Validates that query is purely a SELECT statement and has no malicious keywords.
-        Returns: (is_valid, cleaned_sql, error_message)
-        """
-        # Extract SQL from markdown code block if present
-        sql_match = re.search(r'```(?:sql)?(.*?)```', raw_sql, re.DOTALL | re.IGNORECASE)
-        sql = sql_match.group(1).strip() if sql_match else raw_sql.strip()
-
-        # Remove trailing semicolons for consistent execution
-        sql = sql.rstrip(";").strip()
-
-        if not sql:
-            return False, "", "Empty SQL query generated."
-
-        # Check for forbidden mutation keywords
-        tokens = [t.upper() for t in re.findall(r'\b[A-Za-z_]+\b', sql)]
-        for kw in FORBIDDEN_KEYWORDS:
-            if kw in tokens:
-                return False, "", f"Forbidden statement detected: {kw}. Only read-only SELECT queries are allowed."
-
-        # Verify query starts with SELECT or WITH (for CTEs)
-        if not (tokens[0] == "SELECT" or tokens[0] == "WITH"):
-            return False, "", f"Invalid query start: '{tokens[0]}'. Query must begin with SELECT."
-
-        return True, sql, None
-
-    async def generate_with_gemini(self, prompt: str) -> Optional[str]:
-        """Calls Google Gemini API if GEMINI_API_KEY is configured."""
-        if not GEMINI_API_KEY:
-            return None
         try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={GEMINI_API_KEY}"
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.1, "maxOutputTokens": 800}
-            }
-            async with httpx.AsyncClient(timeout=25.0) as client:
-                res = await client.post(url, json=payload)
-                if res.status_code == 200:
-                    data = res.json()
-                    candidates = data.get("candidates", [])
-                    if candidates:
-                        parts = candidates[0].get("content", {}).get("parts", [])
-                        if parts:
-                            return parts[0].get("text", "")
-        except Exception:
-            return None
-        return None
+            return True, validate_sql(raw_sql).sql, None
+        except QueryError as error:
+            return False, "", error.message
 
-    async def generate_with_openai_compatible(self, prompt: str) -> Optional[str]:
-        """Calls OpenAI or compatible endpoint if OPENAI_API_KEY is configured."""
-        if not OPENAI_API_KEY:
-            return None
-        try:
-            url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1/chat/completions")
-            headers = {"Authorization": f"Bearer {OPENAI_API_KEY}", "Content-Type": "application/json"}
-            payload = {
-                "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.1
-            }
-            async with httpx.AsyncClient(timeout=25.0) as client:
-                res = await client.post(url, headers=headers, json=payload)
-                if res.status_code == 200:
-                    data = res.json()
-                    choices = data.get("choices", [])
-                    if choices:
-                        return choices[0].get("message", {}).get("content", "")
-        except Exception:
-            return None
-        return None
-
-    async def generate_with_ollama(self, prompt: str, model: str = DEFAULT_OLLAMA_MODEL) -> Optional[str]:
-        """Calls local Ollama instance."""
-        try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                res = await client.post(
-                    f"{OLLAMA_URL}/api/generate",
-                    json={
-                        "model": model,
-                        "prompt": prompt,
-                        "stream": False,
-                        "options": {"temperature": 0.1}
-                    }
-                )
-                if res.status_code == 200:
-                    return res.json().get("response", "")
-        except Exception:
-            return None
-        return None
-
-    def generate_heuristic(self, query: str, use_glossary: bool = True) -> str:
-        sql = self._generate_heuristic_internal(query, use_glossary)
+    def generate_heuristic(self, query: str) -> str:
+        sql = self._generate_heuristic_internal(query)
 
         # Dynamic user limit extraction (e.g. "top 5", "limit 3", "first 10", "show 5 cases", "5 disposed cases")
         q = query.lower().strip()
@@ -168,14 +29,8 @@ class SQLGenerator:
 
         return sql
 
-    def _generate_heuristic_internal(self, query: str, use_glossary: bool = True) -> str:
-        """
-        Deterministic, knowledge-grounded legal SQL engine.
-        Acts as offline fallback and powers reproducible evaluation benchmarks.
-        Demonstrates the exact impact of Legal Glossary ablation:
-        - When use_glossary=False: Uses generic/literal keywords which often fail to match the judicial schema.
-        - When use_glossary=True: Accurately maps judicial terminology to exact schema columns and values.
-        """
+    def _generate_heuristic_internal(self, query: str) -> str:
+        """Build SQL using the offline reference rules."""
         q = query.lower().strip()
 
         # Helper flags based on glossary grounding
@@ -263,99 +118,73 @@ ORDER BY count DESC"""
 
             # General count of disposed cases
             if is_disposed:
-                if use_glossary:
-                    return "SELECT COUNT(*) AS disposed_cases_count FROM cases WHERE status = 'DISPOSED'"
-                else:
-                    # Schema-only failure mode: looks for literal 'closed' or 'completed'
-                    return "SELECT COUNT(*) AS closed_cases FROM cases WHERE status = 'closed'"
+                return "SELECT COUNT(*) AS disposed_cases_count FROM cases WHERE status = 'DISPOSED'"
 
             # General count of pending cases
             if is_pending:
-                if use_glossary:
-                    return "SELECT COUNT(*) AS pending_cases_count FROM cases WHERE status = 'PENDING'"
-                else:
-                    return "SELECT COUNT(*) AS open_cases FROM cases WHERE status = 'open'"
+                return "SELECT COUNT(*) AS pending_cases_count FROM cases WHERE status = 'PENDING'"
 
         # ── 2. Quashed / Orders Queries ──
         if is_quashed:
-            if use_glossary:
-                return """SELECT c.case_number, c.case_type, j.name AS judge_name, o.order_date, o.verdict_summary
+            return """SELECT c.case_number, c.case_type, j.name AS judge_name, o.order_date, o.verdict_summary
 FROM cases c
 JOIN orders_judgments o ON c.case_id = o.case_id
 JOIN judges j ON o.judge_id = j.judge_id
 WHERE o.disposal_nature = 'QUASHED'
 ORDER BY o.order_date DESC
 LIMIT 50"""
-            else:
-                # Schema only: doesn't know disposal_nature enum 'QUASHED'
-                return "SELECT * FROM cases WHERE stage = 'quashed' LIMIT 50"
 
         # ── 3. Stay / Interim Relief Queries ──
         if is_stay:
-            if use_glossary:
-                return """SELECT c.case_number, c.case_type, o.order_date, o.verdict_summary, j.name AS judge_name
+            return """SELECT c.case_number, c.case_type, o.order_date, o.verdict_summary, j.name AS judge_name
 FROM orders_judgments o
 JOIN cases c ON o.case_id = c.case_id
 JOIN judges j ON o.judge_id = j.judge_id
 WHERE o.order_type = 'INTERIM_STAY' AND o.relief_granted = 1
 ORDER BY o.order_date DESC
 LIMIT 50"""
-            else:
-                return "SELECT * FROM orders_judgments WHERE order_type LIKE '%stay%' LIMIT 50"
 
         # ── 4. Bail Queries & Undertrial Rights ──
         if "undertrial" in q or "detention" in q or "custody" in q:
-            if use_glossary:
-                return """SELECT c.case_number, c.case_type, c.filing_date, c.status, ct.name AS court_name, j.name AS judge_name
+            return """SELECT c.case_number, c.case_type, c.filing_date, c.status, ct.name AS court_name, j.name AS judge_name
 FROM cases c
 JOIN courts ct ON c.court_id = ct.court_id
 LEFT JOIN judges j ON c.judge_id = j.judge_id
 WHERE c.case_type = 'Bail Application' AND c.status = 'PENDING'
 ORDER BY c.filing_date ASC
 LIMIT 50"""
-            else:
-                return "SELECT * FROM cases WHERE status = 'jail' LIMIT 50"
 
         if "436a" in q or "crpc 436a" in q or "statutory release" in q:
-            if use_glossary:
-                return """SELECT c.case_number, c.case_type, a.section_number, a.description, c.status, c.filing_date
+            return """SELECT c.case_number, c.case_type, a.section_number, a.description, c.status, c.filing_date
 FROM acts_sections a
 JOIN cases c ON a.case_id = c.case_id
 WHERE a.section_number LIKE '%436A%' OR a.description LIKE '%undertrial%'
 ORDER BY c.filing_date ASC
 LIMIT 50"""
-            else:
-                return "SELECT * FROM acts_sections WHERE section_number = '436' LIMIT 50"
 
         if "439" in q or "regular bail" in q:
-            if use_glossary:
-                return """SELECT c.case_number, c.case_type, a.act_name, a.section_number, c.status, c.filing_date
+            return """SELECT c.case_number, c.case_type, a.act_name, a.section_number, c.status, c.filing_date
 FROM acts_sections a
 JOIN cases c ON a.case_id = c.case_id
 WHERE a.section_number LIKE '%439%'
 ORDER BY c.filing_date DESC
 LIMIT 50"""
-            else:
-                return "SELECT * FROM acts_sections WHERE section_number LIKE '%bail%' LIMIT 50"
 
         if is_bail:
-            if use_glossary:
-                return """SELECT c.case_number, c.filing_date, c.status, j.name AS presiding_judge
+            return """SELECT c.case_number, c.filing_date, c.status, j.name AS presiding_judge
 FROM cases c
 JOIN judges j ON c.judge_id = j.judge_id
 WHERE c.case_type = 'Bail Application'
 ORDER BY c.filing_date DESC
 LIMIT 50"""
-            else:
-                return "SELECT * FROM cases WHERE matter_nature = 'bail' LIMIT 50"
 
         # ── 5. Specific Judge Queries ──
         if judge_match:
             status_clause = ""
             if is_disposed:
-                status_clause = " AND c.status = 'DISPOSED'" if use_glossary else " AND c.status = 'closed'"
+                status_clause = " AND c.status = 'DISPOSED'"
             elif is_pending:
-                status_clause = " AND c.status = 'PENDING'" if use_glossary else " AND c.status = 'open'"
+                status_clause = " AND c.status = 'PENDING'"
 
             year_clause = f" AND strftime('%Y', c.filing_date) = '{year}'" if year else ""
 
@@ -377,9 +206,9 @@ LIMIT 50"""
 
             status_clause = ""
             if is_disposed:
-                status_clause = " AND c.status = 'DISPOSED'" if use_glossary else " AND c.status = 'closed'"
+                status_clause = " AND c.status = 'DISPOSED'"
             elif is_pending:
-                status_clause = " AND c.status = 'PENDING'" if use_glossary else " AND c.status = 'open'"
+                status_clause = " AND c.status = 'PENDING'"
 
             return f"""SELECT c.case_number, c.case_type, c.filing_date, c.status, j.name AS judge_name
 FROM cases c
@@ -402,26 +231,20 @@ LIMIT 50"""
 
         # ── 8. Hearing & Schedule Queries ──
         if "sine die" in q or "postponed indefinitely" in q:
-            if use_glossary:
-                return """SELECT h.hearing_date, h.court_hall, h.purpose_of_hearing, h.business_recorded, c.case_number, c.case_type
+            return """SELECT h.hearing_date, h.court_hall, h.purpose_of_hearing, h.business_recorded, c.case_number, c.case_type
 FROM hearings h
 JOIN cases c ON h.case_id = c.case_id
 WHERE h.business_recorded LIKE '%sine die%' OR h.business_recorded LIKE '%adjourned%'
 ORDER BY h.hearing_date DESC
 LIMIT 50"""
-            else:
-                return "SELECT * FROM hearings WHERE business_recorded LIKE '%die%' LIMIT 50"
 
         if "adjourned" in q or "adjournment" in q:
-            if use_glossary:
-                return """SELECT h.hearing_date, h.court_hall, h.purpose_of_hearing, h.business_recorded, c.case_number, c.case_type
+            return """SELECT h.hearing_date, h.court_hall, h.purpose_of_hearing, h.business_recorded, c.case_number, c.case_type
 FROM hearings h
 JOIN cases c ON h.case_id = c.case_id
 WHERE h.business_recorded LIKE '%adjourned%'
 ORDER BY h.hearing_date DESC
 LIMIT 50"""
-            else:
-                return "SELECT * FROM cases WHERE status = 'postponed' LIMIT 50"
 
         if "hearing" in q or "cause list" in q or "court hall" in q:
             return """SELECT h.hearing_date, h.court_hall, h.purpose_of_hearing, c.case_number, c.case_type, j.name AS judge_name
@@ -462,9 +285,9 @@ LIMIT 50"""
         if year:
             status_clause = ""
             if is_disposed:
-                status_clause = " AND status = 'DISPOSED'" if use_glossary else " AND status = 'closed'"
+                status_clause = " AND status = 'DISPOSED'"
             elif is_pending:
-                status_clause = " AND status = 'PENDING'" if use_glossary else " AND status = 'open'"
+                status_clause = " AND status = 'PENDING'"
 
             return f"""SELECT case_number, case_type, filing_date, status, stage, matter_nature
 FROM cases
@@ -474,16 +297,10 @@ LIMIT 50"""
 
         # ── 10. Default General Case Search ──
         if is_disposed:
-            if use_glossary:
-                return "SELECT case_number, case_type, filing_date, status, stage FROM cases WHERE status = 'DISPOSED' ORDER BY filing_date DESC LIMIT 50"
-            else:
-                return "SELECT case_number, case_type, filing_date, status, stage FROM cases WHERE status = 'closed' LIMIT 50"
+            return "SELECT case_number, case_type, filing_date, status, stage FROM cases WHERE status = 'DISPOSED' ORDER BY filing_date DESC LIMIT 50"
 
         if is_pending:
-            if use_glossary:
-                return "SELECT case_number, case_type, filing_date, status, stage FROM cases WHERE status = 'PENDING' ORDER BY filing_date DESC LIMIT 50"
-            else:
-                return "SELECT case_number, case_type, filing_date, status, stage FROM cases WHERE status = 'open' LIMIT 50"
+            return "SELECT case_number, case_type, filing_date, status, stage FROM cases WHERE status = 'PENDING' ORDER BY filing_date DESC LIMIT 50"
 
         # Fallback default
         return """SELECT c.case_number, c.case_type, c.filing_date, c.status, ct.name AS court_name, j.name AS judge_name
@@ -493,92 +310,5 @@ LEFT JOIN judges j ON c.judge_id = j.judge_id
 ORDER BY c.filing_date DESC
 LIMIT 50"""
 
-    async def generate_sql(
-        self,
-        query: str,
-        schema_context: str,
-        glossary_context: str = "",
-        model_choice: str = "auto",
-        use_glossary: bool = True
-    ) -> Dict[str, Any]:
-        """
-        Main entry point for SQL generation.
-        Tries active LLMs (Gemini -> OpenAI -> Ollama) if configured,
-        otherwise employs the deterministic domain knowledge engine.
-        Includes an execution-guided self-healing reflection step.
-        """
-        start_time = time.perf_counter()
-        full_prompt = self.build_prompt(query, schema_context, glossary_context)
 
-        raw_sql = None
-        engine_used = "rule_grounded_engine"
-
-        # 1. Try Gemini if configured and requested
-        if model_choice in ["gemini", "auto"] and GEMINI_API_KEY:
-            gemini_resp = await self.generate_with_gemini(full_prompt)
-            if gemini_resp:
-                raw_sql = gemini_resp
-                engine_used = "Google Gemini API (gemini-1.5-flash)"
-
-        # 2. Try OpenAI-compatible if configured
-        if not raw_sql and model_choice in ["openai", "auto"] and OPENAI_API_KEY:
-            openai_resp = await self.generate_with_openai_compatible(full_prompt)
-            if openai_resp:
-                raw_sql = openai_resp
-                engine_used = f"OpenAI Compatible ({os.getenv('OPENAI_MODEL', 'gpt-4o-mini')})"
-
-        # 3. Try local Ollama if requested
-        if not raw_sql and model_choice in ["ollama", "auto"]:
-            ollama_resp = await self.generate_with_ollama(full_prompt)
-            if ollama_resp:
-                raw_sql = ollama_resp
-                engine_used = f"Ollama Local LLM ({DEFAULT_OLLAMA_MODEL})"
-
-        # 4. Fallback to deterministic knowledge-grounded generator
-        if not raw_sql:
-            raw_sql = self.generate_heuristic(query, use_glossary=use_glossary)
-
-        # 5. Sanitize & Validate AST
-        is_valid, cleaned_sql, error = self.sanitize_and_validate_sql(raw_sql)
-
-        # 6. Reflection / Self-Healing Loop: If LLM output failed validation, attempt 1 recovery turn
-        if not is_valid and engine_used != "rule_grounded_engine":
-            correction_prompt = f"{full_prompt}\n\nATTENTION: Your previous query had the following error:\n{error}\n\nPlease generate a clean, safe, valid SELECT SQL query strictly complying with the schema:"
-            if "Gemini" in engine_used and GEMINI_API_KEY:
-                healed_resp = await self.generate_with_gemini(correction_prompt)
-                if healed_resp:
-                    h_valid, h_sql, h_err = self.sanitize_and_validate_sql(healed_resp)
-                    if h_valid:
-                        cleaned_sql, is_valid, error = h_sql, True, None
-                        engine_used += " [Self-Healed]"
-            elif "Ollama" in engine_used:
-                healed_resp = await self.generate_with_ollama(correction_prompt)
-                if healed_resp:
-                    h_valid, h_sql, h_err = self.sanitize_and_validate_sql(healed_resp)
-                    if h_valid:
-                        cleaned_sql, is_valid, error = h_sql, True, None
-                        engine_used += " [Self-Healed]"
-
-        # If LLM still produces invalid SQL, gracefully fall back to the knowledge-grounded engine
-        if not is_valid:
-            fallback_sql = self.generate_heuristic(query, use_glossary=use_glossary)
-            f_valid, f_sql, f_err = self.sanitize_and_validate_sql(fallback_sql)
-            if f_valid:
-                cleaned_sql, is_valid, error = f_sql, True, None
-                engine_used = "rule_grounded_engine (Safety Fallback)"
-
-        elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
-
-        return {
-            "sql": cleaned_sql,
-            "raw_output": raw_sql,
-            "is_valid": is_valid,
-            "validation_error": error,
-            "generation_time_ms": elapsed_ms,
-            "engine_used": engine_used,
-            "prompt_tokens_est": len(full_prompt.split())
-        }
-
-
-# Singleton generator
 generator = SQLGenerator()

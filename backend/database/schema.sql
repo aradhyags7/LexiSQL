@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS cases (
     status TEXT NOT NULL, -- 'PENDING', 'DISPOSED', 'ADJOURNED', 'RESERVED_FOR_JUDGMENT', 'HEARING'
     stage TEXT NOT NULL, -- 'Initial Hearing', 'Evidence', 'Arguments', 'Judgment Pronouncement', 'Notice Issued'
     matter_nature TEXT NOT NULL, -- 'Civil', 'Criminal', 'Constitutional', 'Commercial', 'Taxation'
+    CHECK (registration_date >= filing_date),
+    CHECK (status IN ('PENDING', 'DISPOSED', 'ADJOURNED', 'RESERVED_FOR_JUDGMENT', 'HEARING')),
     FOREIGN KEY (court_id) REFERENCES courts(court_id) ON DELETE RESTRICT,
     FOREIGN KEY (judge_id) REFERENCES judges(judge_id) ON DELETE SET NULL
 );
@@ -62,6 +64,7 @@ CREATE TABLE IF NOT EXISTS hearings (
     purpose_of_hearing TEXT NOT NULL, -- 'Admission', 'Final Hearing', 'Bail Consideration', 'Notice Return', 'Framing of Issues'
     business_recorded TEXT,
     next_hearing_date DATE,
+    CHECK (next_hearing_date IS NULL OR next_hearing_date >= hearing_date),
     FOREIGN KEY (case_id) REFERENCES cases(case_id) ON DELETE CASCADE
 );
 
@@ -74,7 +77,7 @@ CREATE TABLE IF NOT EXISTS orders_judgments (
     order_type TEXT NOT NULL, -- 'FINAL_JUDGMENT', 'INTERIM_STAY', 'BAIL_ORDER', 'DIRECTION', 'PROCEDURAL'
     disposal_nature TEXT, -- 'DISMISSED', 'ALLOWED', 'QUASHED', 'COMPROMISED', 'DECREED', 'PARTLY_ALLOWED', 'TRANSFERRED'
     verdict_summary TEXT NOT NULL,
-    relief_granted INTEGER NOT NULL DEFAULT 0, -- 1 if relief granted, 0 otherwise
+    relief_granted INTEGER NOT NULL DEFAULT 0 CHECK (relief_granted IN (0, 1)),
     FOREIGN KEY (case_id) REFERENCES cases(case_id) ON DELETE CASCADE,
     FOREIGN KEY (judge_id) REFERENCES judges(judge_id) ON DELETE RESTRICT
 );

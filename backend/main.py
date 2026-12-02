@@ -5,22 +5,26 @@ and research benchmark evaluation.
 """
 
 import os
-import sys
+import sqlite3
 import time
-from typing import Dict, Any, Optional
-from contextlib import asynccontextmanager
+import logging
+from typing import Annotated, Optional
+from contextlib import asynccontextmanager, closing
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-# Ensure backend directory is in sys.path
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from backend.config import settings
+from backend.api.workspaces import router as workspaces
+from backend.rag.retriever import retriever, SCHEMA_METADATA
+from backend.planning.query_service import PlanRequest, QueryRequest, QueryResponse, answer_query, run_planned
+from backend.execution.db_executor import executor
+from backend.database.datasets import build_dataset
+from backend.security.access import require_data_read
 
-from rag.retriever import retriever, SCHEMA_METADATA
-from generator.sql_generator import generator
-from execution.db_executor import executor
-from research.benchmark import benchmark
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -28,8 +32,10 @@ async def lifespan(app: FastAPI):
     # Ensure database exists
     db_path = executor.db_path
     if not os.path.exists(db_path):
-        from database.seed_data import init_database
-        init_database()
+        try:
+            build_dataset(db_path)
+        except FileExistsError:
+            pass
     yield
 
 
@@ -39,150 +45,77 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan
 )
+app.include_router(workspaces)
 
 # Enable CORS for frontend Vite dev server and production
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[str(origin).rstrip("/") for origin in settings.cors_origins],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 
 # ── Request / Response Models ──
-class QueryRequest(BaseModel):
-    question: str = Field(..., min_length=2, max_length=1000, description="Legal natural language question")
-    use_glossary: bool = Field(default=True, description="Enable Legal Glossary RAG grounding (False for schema-only)")
-    model_choice: str = Field(default="auto", description="LLM Engine: 'auto', 'ollama', 'heuristic'")
-
-
 class DirectSQLRequest(BaseModel):
-    sql: str = Field(..., min_length=5, description="Direct SQL query to execute")
+    sql: str = Field(..., min_length=5, max_length=24_000, description="Direct SQL query to execute")
+    parameters: list[Annotated[str, Field(max_length=20_000)] | int | float | None] = Field(default_factory=list, max_length=100)
 
 
 # ── Endpoints ──
 
-@app.get("/api/health")
+@app.get("/api/health", dependencies=[Depends(require_data_read)])
 def health_check():
     """Returns database status, record counts, and engine health."""
     counts = {}
     try:
-        conn = executor.get_connection()
-        cur = conn.cursor()
-        for tbl in ["courts", "judges", "cases", "parties", "hearings", "orders_judgments", "acts_sections"]:
-            cur.execute(f"SELECT count(*) FROM {tbl}")
-            counts[tbl] = cur.fetchone()[0]
-        conn.close()
+        with closing(executor.get_connection()) as conn:
+            for tbl in SCHEMA_METADATA:
+                counts[tbl] = conn.execute(f"SELECT count(*) FROM {tbl}").fetchone()[0]
         db_status = "connected"
-    except Exception as e:
-        db_status = f"error: {str(e)}"
+    except sqlite3.Error:
+        db_status = "unavailable"
+        logger.warning("database_health_failed")
 
     return {
-        "status": "healthy",
+        "status": "healthy" if db_status == "connected" else "degraded",
         "database": db_status,
         "table_counts": counts,
         "rag_glossary_terms": len(retriever.glossary_data),
+        "dataset_origin": "bundled_synthetic" if executor.db_path.resolve() == type(settings).model_fields["database"].default.resolve()
+        else "configured_dataset",
         "timestamp": time.time()
     }
 
 
-@app.post("/api/query")
+@app.post("/api/query", dependencies=[Depends(require_data_read)], response_model=QueryResponse)
 async def process_legal_query(req: QueryRequest):
-    """
-    Core pipeline:
-    User Question -> Retrieve Schema + Glossary -> Generate SQL -> Execute on DB -> Plain English Summary
-    """
-    total_start = time.perf_counter()
-
-    # 1. Retrieval Layer (RAG)
-    retrieval_res = retriever.retrieve(req.question, use_glossary=req.use_glossary)
-
-    # 2. Generation Layer (LLM / Knowledge Engine)
-    gen_res = await generator.generate_sql(
-        query=req.question,
-        schema_context=retrieval_res["schema_context"],
-        glossary_context=retrieval_res["glossary_context"],
-        model_choice=req.model_choice,
-        use_glossary=req.use_glossary
-    )
-
-    if not gen_res["is_valid"]:
-        return {
-            "success": False,
-            "question": req.question,
-            "generated_sql": gen_res["sql"],
-            "error": gen_res["validation_error"],
-            "retrieval": retrieval_res,
-            "generation": gen_res,
-            "execution": None,
-            "total_latency_ms": round((time.perf_counter() - total_start) * 1000, 2)
-        }
-
-    # 3. Execution Layer (DBMS + Query Plan)
-    exec_res = executor.execute(gen_res["sql"], req.question)
-
-    total_latency = round((time.perf_counter() - total_start) * 1000, 2)
-
-    return {
-        "success": exec_res["success"],
-        "question": req.question,
-        "generated_sql": gen_res["sql"],
-        "summary": exec_res["summary"],
-        "columns": exec_res["columns"],
-        "rows": exec_res["rows"],
-        "row_count": exec_res["row_count"],
-        "error": exec_res["error"],
-        "retrieval": {
-            "use_glossary": req.use_glossary,
-            "retrieval_time_ms": retrieval_res["retrieval_time_ms"],
-            "selected_tables": retrieval_res["selected_tables"],
-            "glossary_matches": [
-                {"term": g["term"], "definition": g["legal_definition"], "sql_snippet": g["sql_mapping"].get("sql_snippet")}
-                for g in retrieval_res["glossary_matches"]
-            ]
-        },
-        "generation": {
-            "engine_used": gen_res["engine_used"],
-            "generation_time_ms": gen_res["generation_time_ms"],
-            "prompt_tokens_est": gen_res["prompt_tokens_est"]
-        },
-        "execution": {
-            "execution_time_ms": exec_res["execution_time_ms"],
-            "query_plan": exec_res["query_plan"]
-        },
-        "total_latency_ms": total_latency
-    }
+    samples = {question.lower().strip(" ?.") for group in get_sample_queries() for question in group["queries"]}
+    return await answer_query(req, samples)
 
 
-@app.post("/api/execute-sql")
+@app.post("/api/query/plan", dependencies=[Depends(require_data_read)], response_model=QueryResponse)
+def execute_reviewed_plan(req: PlanRequest):
+    return run_planned(req)
+
+
+@app.post("/api/execute-sql", dependencies=[Depends(require_data_read)])
 def execute_custom_sql(req: DirectSQLRequest):
     """Executes a user-edited or verified SQL statement."""
-    is_valid, cleaned_sql, err = generator.sanitize_and_validate_sql(req.sql)
-    if not is_valid:
-        raise HTTPException(status_code=400, detail=err)
-
-    res = executor.execute(cleaned_sql, "Custom SQL Execution")
+    res = executor.execute(req.sql, "Custom SQL Execution", req.parameters)
+    if not res["success"]:
+        status = 503 if res["error_code"] == "database_error" else 400
+        raise HTTPException(status_code=status, detail={"code": res["error_code"], "message": res["error"]})
     return res
 
 
-@app.get("/api/schema")
+@app.get("/api/schema", dependencies=[Depends(require_data_read)])
 def get_database_schema():
     """Returns the schema dictionary, table columns, and relational links."""
-    conn = executor.get_connection()
-    cur = conn.cursor()
     tables = {}
-
-    for tbl, meta in SCHEMA_METADATA.items():
-        cur.execute(f"SELECT count(*) FROM {tbl}")
-        count = cur.fetchone()[0]
-        tables[tbl] = {
-            "description": meta["description"],
-            "columns": meta["columns"],
-            "relations": meta["relations"],
-            "record_count": count
-        }
-    conn.close()
+    with closing(executor.get_connection()) as conn:
+        for tbl, meta in SCHEMA_METADATA.items():
+            tables[tbl] = {**meta, "record_count": conn.execute(f"SELECT count(*) FROM {tbl}").fetchone()[0]}
 
     return {"tables": tables}
 
@@ -201,12 +134,6 @@ def get_legal_glossary(search: Optional[str] = None):
         "count": len(terms),
         "terms": terms
     }
-
-
-@app.post("/api/benchmark/run")
-def run_research_benchmark():
-    """Executes the complete ablation benchmark and returns the comparative accuracy metrics."""
-    return benchmark.run_ablation_benchmark()
 
 
 @app.get("/api/sample-queries")

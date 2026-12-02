@@ -18,6 +18,8 @@ __pycache__/
 .env
 .env.local
 *.log
+datasets/
+experiments/local/
 
 # IDE & OS
 .vscode/
