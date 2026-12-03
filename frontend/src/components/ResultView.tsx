@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   RotateCcw,
   Terminal,
+  Code2,
 } from 'lucide-react';
 import {
   Badge,
@@ -71,6 +72,7 @@ const staggerItem = (delay: number) => ({
 
 export const ResultView: React.FC<ResultViewProps> = ({ data, loading = false, onRetry }) => {
   const [showPlan, setShowPlan] = useState(false);
+  const [showTechnical, setShowTechnical] = useState(false);
 
   if (loading) {
     return (
@@ -189,181 +191,189 @@ export const ResultView: React.FC<ResultViewProps> = ({ data, loading = false, o
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <Badge tone="neutral">
-              <Clock size={12} />
-              <span className="mono">{data.total_latency_ms} ms</span>
-            </Badge>
-            <Badge tone={data.retrieval?.use_glossary ? 'primary' : 'neutral'}>
-              {data.retrieval?.use_glossary ? 'Glossary RAG' : 'Schema Only'}
-            </Badge>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowTechnical((v) => !v)}
+              aria-expanded={showTechnical}
+            >
+              <Code2 size={14} strokeWidth={1.75} />
+              <span>{showTechnical ? 'Hide SQL & metrics' : 'SQL & metrics'}</span>
+            </Button>
           </div>
         </Card>
       </motion.div>
 
-      {/* b) Generated SQL Code Block */}
-      <motion.div {...staggerItem(0.05)}>
-        <CodeBlock
-          code={data.generated_sql}
-          title={`Generated SQL · ${data.generation?.engine_used || 'Knowledge Engine'}`}
-        />
-      </motion.div>
+      {/* Technical DBMS Details (Hidden by default for Lawyers/Judges) */}
+      <AnimatePresence initial={false}>
+        {showTechnical && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.2 }}
+            style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: '16px' }}
+          >
+            {/* b) Generated SQL Code Block */}
+            <CodeBlock
+              code={data.generated_sql}
+              title={`Generated SQL · ${data.generation?.engine_used || 'Knowledge Engine'}`}
+            />
 
-      {/* c) 5 Metric Cards Strip */}
-      <motion.div
-        {...staggerItem(0.1)}
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
-          gap: '12px',
-        }}
-      >
-        <MetricCard
-          icon={<Clock size={14} strokeWidth={1.75} />}
-          label="Total latency"
-          value={`${data.total_latency_ms} ms`}
-          tooltip="End-to-end RAG retrieval, SQL synthesis, and execution time"
-        />
-        <MetricCard
-          icon={<Database size={14} strokeWidth={1.75} />}
-          label="DB exec"
-          value={`${data.execution?.execution_time_ms ?? 0} ms`}
-          tooltip="SQLite query execution duration"
-        />
-        <MetricCard
-          icon={<Cpu size={14} strokeWidth={1.75} />}
-          label="RAG retrieval"
-          value={`${data.retrieval?.retrieval_time_ms ?? 0} ms`}
-          tooltip="Time spent retrieving relevant schema tables and legal glossary concepts"
-        />
-        <MetricCard
-          icon={<FileText size={14} strokeWidth={1.75} />}
-          label="Row count"
-          value={data.row_count}
-          tooltip="Total matching records returned by SQLite"
-        />
-        <MetricCard
-          icon={<Zap size={14} strokeWidth={1.75} />}
-          label="Query plan"
-          value={queryPlan?.has_index_hit ? 'Index hit' : 'Table scan'}
-          badge={
-            queryPlan ? (
-              <Badge tone={queryPlan.has_index_hit ? 'success' : 'warning'} caps>
-                {queryPlan.has_index_hit ? '100%' : 'Scan'}
-              </Badge>
-            ) : undefined
-          }
-          tooltip="SQLite EXPLAIN QUERY PLAN index utilization"
-        />
-      </motion.div>
-
-      {/* d) Grounded Legal Concepts */}
-      {data.retrieval?.glossary_matches && data.retrieval.glossary_matches.length > 0 && (
-        <motion.div
-          {...staggerItem(0.14)}
-          style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}
-        >
-          <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-subtle)' }}>
-            Grounded concepts:
-          </span>
-          {data.retrieval.glossary_matches.map((g, i) => (
-            <Chip key={i}>
-              <span style={{ color: 'var(--primary)', fontWeight: 600 }}>&ldquo;{g.term}&rdquo;</span>
-              <span style={{ color: 'var(--text-subtle)' }}>&rarr;</span>
-              <span className="mono" style={{ color: 'var(--text)' }}>{g.sql_snippet}</span>
-            </Chip>
-          ))}
-        </motion.div>
-      )}
-
-      {/* e) Explain Plan Accordion */}
-      {queryPlan && (
-        <motion.div {...staggerItem(0.16)}>
-          <div className="ui-card" style={{ padding: 0, overflow: 'hidden' }}>
-            <button
-              type="button"
-              onClick={() => setShowPlan((s) => !s)}
-              aria-expanded={showPlan}
+            {/* c) 5 Metric Cards Strip */}
+            <div
               style={{
-                width: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '12px 18px',
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--text)',
-                fontSize: 'var(--text-sm)',
-                fontWeight: 500,
-                cursor: 'pointer',
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
+                gap: '12px',
               }}
             >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                <Zap size={15} strokeWidth={1.75} color="var(--primary)" />
-                <span>SQLite Explain Query Plan</span>
-                <Badge tone="neutral">{queryPlan.steps.length} steps</Badge>
-              </span>
-              <motion.span
-                animate={{ rotate: showPlan ? 180 : 0 }}
-                transition={{ duration: 0.18 }}
-                style={{ display: 'inline-flex', color: 'var(--text-subtle)' }}
-              >
-                <ChevronDown size={16} />
-              </motion.span>
-            </button>
+              <MetricCard
+                icon={<Clock size={14} strokeWidth={1.75} />}
+                label="Total latency"
+                value={`${data.total_latency_ms} ms`}
+                tooltip="End-to-end RAG retrieval, SQL synthesis, and execution time"
+              />
+              <MetricCard
+                icon={<Database size={14} strokeWidth={1.75} />}
+                label="DB exec"
+                value={`${data.execution?.execution_time_ms ?? 0} ms`}
+                tooltip="SQLite query execution duration"
+              />
+              <MetricCard
+                icon={<Cpu size={14} strokeWidth={1.75} />}
+                label="RAG retrieval"
+                value={`${data.retrieval?.retrieval_time_ms ?? 0} ms`}
+                tooltip="Time spent retrieving relevant schema tables and legal glossary concepts"
+              />
+              <MetricCard
+                icon={<FileText size={14} strokeWidth={1.75} />}
+                label="Row count"
+                value={data.row_count}
+                tooltip="Total matching records returned by SQLite"
+              />
+              <MetricCard
+                icon={<Zap size={14} strokeWidth={1.75} />}
+                label="Query plan"
+                value={queryPlan?.has_index_hit ? 'Index hit' : 'Table scan'}
+                badge={
+                  queryPlan ? (
+                    <Badge tone={queryPlan.has_index_hit ? 'success' : 'warning'} caps>
+                      {queryPlan.has_index_hit ? '100%' : 'Scan'}
+                    </Badge>
+                  ) : undefined
+                }
+                tooltip="SQLite EXPLAIN QUERY PLAN index utilization"
+              />
+            </div>
 
-            <AnimatePresence initial={false}>
-              {showPlan && (
-                <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: 'auto', opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                  style={{ overflow: 'hidden' }}
+            {/* d) Grounded Legal Concepts */}
+            {data.retrieval?.glossary_matches && data.retrieval.glossary_matches.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-subtle)' }}>
+                  Grounded concepts:
+                </span>
+                {data.retrieval.glossary_matches.map((g, i) => (
+                  <Chip key={i}>
+                    <span style={{ color: 'var(--primary)', fontWeight: 600 }}>&ldquo;{g.term}&rdquo;</span>
+                    <span style={{ color: 'var(--text-subtle)' }}>&rarr;</span>
+                    <span className="mono" style={{ color: 'var(--text)' }}>{g.sql_snippet}</span>
+                  </Chip>
+                ))}
+              </div>
+            )}
+
+            {/* e) Explain Plan Accordion */}
+            {queryPlan && (
+              <div className="ui-card" style={{ padding: 0, overflow: 'hidden' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowPlan((s) => !s)}
+                  aria-expanded={showPlan}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '12px 18px',
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text)',
+                    fontSize: 'var(--text-sm)',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                  }}
                 >
-                  <div
-                    style={{
-                      padding: '12px 18px 16px',
-                      borderTop: '1px solid var(--border)',
-                      background: 'var(--surface-2)',
-                    }}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <Zap size={15} strokeWidth={1.75} color="var(--primary)" />
+                    <span>SQLite Explain Query Plan</span>
+                    <Badge tone="neutral">{queryPlan.steps.length} steps</Badge>
+                  </span>
+                  <motion.span
+                    animate={{ rotate: showPlan ? 180 : 0 }}
+                    transition={{ duration: 0.18 }}
+                    style={{ display: 'inline-flex', color: 'var(--text-subtle)' }}
                   >
-                    <ul
-                      className="mono"
-                      style={{
-                        margin: 0,
-                        paddingLeft: '18px',
-                        fontSize: '12.5px',
-                        color: 'var(--text-muted)',
-                        lineHeight: 1.65,
-                      }}
-                    >
-                      {queryPlan.steps.map((step, idx) => (
-                        <li key={idx}>{step}</li>
-                      ))}
-                    </ul>
-                    {data.generation?.relational_algebra && (
-                      <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}>
-                        <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-subtle)', marginBottom: '4px' }}>
-                          Relational algebra equivalent
-                        </div>
-                        <code
-                          className="mono"
-                          style={{ fontSize: '12.5px', color: 'var(--primary)', wordBreak: 'break-word' }}
-                        >
-                          {data.generation.relational_algebra}
-                        </code>
-                      </div>
-                    )}
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        </motion.div>
-      )}
+                    <ChevronDown size={16} />
+                  </motion.span>
+                </button>
 
-      {/* f) Interactive Data Table */}
-      <motion.div {...staggerItem(0.18)}>
+                <AnimatePresence initial={false}>
+                  {showPlan && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                      style={{ overflow: 'hidden' }}
+                    >
+                      <div
+                        style={{
+                          padding: '12px 18px 16px',
+                          borderTop: '1px solid var(--border)',
+                          background: 'var(--surface-2)',
+                        }}
+                      >
+                        <ul
+                          className="mono"
+                          style={{
+                            margin: 0,
+                            paddingLeft: '18px',
+                            fontSize: '12.5px',
+                            color: 'var(--text-muted)',
+                            lineHeight: 1.65,
+                          }}
+                        >
+                          {queryPlan.steps.map((step, idx) => (
+                            <li key={idx}>{step}</li>
+                          ))}
+                        </ul>
+                        {data.generation?.relational_algebra && (
+                          <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}>
+                            <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-subtle)', marginBottom: '4px' }}>
+                              Relational algebra equivalent
+                            </div>
+                            <code
+                              className="mono"
+                              style={{ fontSize: '12.5px', color: 'var(--primary)', wordBreak: 'break-word' }}
+                            >
+                              {data.generation.relational_algebra}
+                            </code>
+                          </div>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* f) Interactive Data Table (Always Visible) */}
+      <motion.div {...staggerItem(0.06)}>
         <DataTable
           columns={data.columns}
           rows={data.rows}

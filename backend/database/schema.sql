@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS cases (
     case_id INTEGER PRIMARY KEY AUTOINCREMENT,
     case_number TEXT NOT NULL UNIQUE,
     cnr_number TEXT NOT NULL UNIQUE,
+    case_title TEXT NOT NULL,
+    case_summary TEXT NOT NULL,
+    priority TEXT NOT NULL DEFAULT 'NORMAL', -- 'URGENT', 'HIGH', 'NORMAL'
     court_id INTEGER NOT NULL,
     judge_id INTEGER,
     case_type TEXT NOT NULL, -- 'Writ Petition', 'Criminal Appeal', 'Civil Suit', 'Special Leave Petition', 'Bail Application', 'Public Interest Litigation'

@@ -110,6 +110,41 @@ ACTS = [
 
 def init_database():
     """Initializes and seeds the database."""
+    CASE_SUMMARY_TEMPLATES = {
+        "Writ Petition": [
+            "Constitutional writ petition challenging arbitrary administrative action and violation of natural justice.",
+            "Petition seeking mandamus directing statutory authority to process pending regulatory clearances.",
+        ],
+        "Criminal Appeal": [
+            "Appeal against conviction challenging appreciation of circumstantial evidence and witness reliability.",
+            "Criminal appeal seeking suspension of sentence and re-evaluation of forensic record.",
+        ],
+        "Civil Suit": [
+            "Civil suit for specific performance of commercial contract and recovery of unpaid dues.",
+            "Title declaration and permanent injunction dispute over immovable urban property.",
+        ],
+        "Special Leave Petition": [
+            "SLP challenging High Court judgment on substantial question of statutory interpretation.",
+            "Petition seeking leave to appeal against interlocutory stay order in commercial litigation.",
+        ],
+        "Bail Application": [
+            "Regular bail application citing prolonged undertrial custody and completion of investigation.",
+            "Bail plea seeking release on personal bond with undertaking to cooperate with trial proceedings.",
+        ],
+        "Public Interest Litigation": [
+            "PIL seeking judicial directions on municipal waste management and river pollution control.",
+            "Public interest petition highlighting prison overcrowding and delayed legal-aid representation.",
+        ],
+        "Arbitration Petition": [
+            "Petition under Section 34 challenging arbitral award on grounds of patent illegality.",
+            "Application seeking interim protective measures pending constitution of arbitral tribunal.",
+        ],
+        "Commercial Appeal": [
+            "Commercial appellate dispute over software licensing royalties and breach of SLA terms.",
+            "Appeal against Commercial Court decree regarding infrastructure bank guarantee invocation.",
+        ],
+    }
+
     if os.path.exists(DB_PATH):
         try:
             os.remove(DB_PATH)
@@ -138,6 +173,7 @@ def init_database():
 
     # 3. Generate 600 Cases
     case_ids = []
+    parties = []
     start_date = datetime(2020, 1, 1)
 
     for i in range(1, 601):
@@ -162,12 +198,25 @@ def init_database():
         case_num = f"{case_type[:3].upper()}/{i:04d}/{year}"
         cnr_num = f"IN{court_id:02d}01{i:06d}{year}"
 
+        petitioner_name = random.choice(CORPORATIONS if random.random() > 0.5 else INDIVIDUALS)
+        petitioner_adv = random.choice(ADVOCATES)
+        resp_pool = [c for c in CORPORATIONS if c != petitioner_name]
+        respondent_name = random.choice(resp_pool if random.random() > 0.4 else INDIVIDUALS)
+        resp_adv = random.choice([a for a in ADVOCATES if a != petitioner_adv])
+
+        case_title = f"{petitioner_name} vs. {respondent_name}"
+        case_summary = random.choice(CASE_SUMMARY_TEMPLATES.get(case_type, ["Judicial matter pending adjudication."]))
+        priority = "URGENT" if case_type in ("Bail Application", "Public Interest Litigation") and status == "PENDING" else random.choices(["HIGH", "NORMAL"], weights=[30, 70], k=1)[0]
+
         cursor.execute("""
-            INSERT INTO cases (case_number, cnr_number, court_id, judge_id, case_type, filing_date, registration_date, status, stage, matter_nature)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO cases (case_number, cnr_number, case_title, case_summary, priority, court_id, judge_id, case_type, filing_date, registration_date, status, stage, matter_nature)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             case_num,
             cnr_num,
+            case_title,
+            case_summary,
+            priority,
             court_id,
             judge_id,
             case_type,
@@ -178,21 +227,10 @@ def init_database():
             nature
         ))
         case_ids.append((i, filing_dt, status, judge_id, case_type))
+        parties.append((i, "PETITIONER", petitioner_name, petitioner_adv, "Delhi"))
+        parties.append((i, "RESPONDENT", respondent_name, resp_adv, "Maharashtra"))
 
     # 4. Insert Parties (Petitioners & Respondents)
-    parties = []
-    for c_id, f_dt, status, judge_id, c_type in case_ids:
-        # Petitioner
-        petitioner_name = random.choice(CORPORATIONS if random.random() > 0.5 else INDIVIDUALS)
-        petitioner_adv = random.choice(ADVOCATES)
-        parties.append((c_id, "PETITIONER", petitioner_name, petitioner_adv, "Delhi"))
-
-        # Respondent
-        resp_pool = [c for c in CORPORATIONS if c != petitioner_name]
-        respondent_name = random.choice(resp_pool if random.random() > 0.4 else INDIVIDUALS)
-        resp_adv = random.choice([a for a in ADVOCATES if a != petitioner_adv])
-        parties.append((c_id, "RESPONDENT", respondent_name, resp_adv, "Maharashtra"))
-
     cursor.executemany("""
         INSERT INTO parties (case_id, party_type, name, advocate_name, state)
         VALUES (?, ?, ?, ?, ?)

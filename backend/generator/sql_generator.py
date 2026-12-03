@@ -527,18 +527,18 @@ LIMIT 50"""
         # ── 10. Default General Case Search ──
         if is_disposed:
             if use_glossary:
-                return "SELECT case_number, case_type, filing_date, status, stage FROM cases WHERE status = 'DISPOSED' ORDER BY filing_date DESC LIMIT 50"
+                return "SELECT case_number, case_title, case_type, matter_nature, filing_date, status, stage, case_summary FROM cases WHERE status = 'DISPOSED' ORDER BY filing_date DESC LIMIT 50"
             else:
                 return "SELECT case_number, case_type, filing_date, status, stage FROM cases WHERE status = 'closed' LIMIT 50"
 
         if is_pending:
             if use_glossary:
-                return "SELECT case_number, case_type, filing_date, status, stage FROM cases WHERE status = 'PENDING' ORDER BY filing_date DESC LIMIT 50"
+                return "SELECT case_number, case_title, case_type, priority, filing_date, status, stage, case_summary FROM cases WHERE status = 'PENDING' ORDER BY filing_date DESC LIMIT 50"
             else:
                 return "SELECT case_number, case_type, filing_date, status, stage FROM cases WHERE status = 'open' LIMIT 50"
 
         # Fallback default
-        return """SELECT c.case_number, c.case_type, c.filing_date, c.status, ct.name AS court_name, j.name AS judge_name
+        return """SELECT c.case_number, c.case_title, c.case_type, c.priority, c.filing_date, c.status, ct.name AS court_name, j.name AS judge_name, c.case_summary
 FROM cases c
 JOIN courts ct ON c.court_id = ct.court_id
 LEFT JOIN judges j ON c.judge_id = j.judge_id

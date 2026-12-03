@@ -12,8 +12,8 @@ const API_BASE = 'http://127.0.0.1:8000';
 
 const PAGE_META: Record<NavTab, { title: string; subtitle: string; section: string }> = {
   console: {
-    title: 'Query Console',
-    subtitle: 'Translate natural language questions into validated SQLite queries grounded in Indian judicial terminology.',
+    title: 'Case Search',
+    subtitle: 'Search Indian court cases, bail applications, hearings, and judicial orders in plain English.',
     section: 'Workspace',
   },
   research: {

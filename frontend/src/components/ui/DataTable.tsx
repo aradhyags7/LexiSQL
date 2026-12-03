@@ -317,6 +317,12 @@ export const DataTable: React.FC<DataTableProps> = ({
                         return <td key={col}>{renderStatus(val)}</td>;
                       }
 
+                      if (col === 'priority') {
+                        const p = String(val ?? '').toUpperCase();
+                        const tone = p === 'URGENT' ? 'danger' : p === 'HIGH' ? 'warning' : 'neutral';
+                        return <td key={col}><Badge tone={tone} caps>{p || 'NORMAL'}</Badge></td>;
+                      }
+
                       if (col === 'case_number' && val) {
                         const strVal = String(val);
                         const isCopied = copiedCell === strVal;
@@ -356,11 +362,13 @@ export const DataTable: React.FC<DataTableProps> = ({
                       return (
                         <td
                           key={col}
+                          className={col === 'case_summary' || col === 'case_title' ? 'wrap-cell' : undefined}
                           style={{
                             textAlign: numeric ? 'right' : 'left',
                             fontFamily: numeric || mono ? 'var(--font-mono)' : 'inherit',
                             fontSize: numeric || mono ? '13px' : 'var(--text-sm)',
                             color: val === null || val === undefined ? 'var(--text-subtle)' : 'var(--text)',
+                            minWidth: col === 'case_summary' ? '260px' : col === 'case_title' ? '200px' : undefined,
                           }}
                           title={val !== null && val !== undefined ? String(val) : undefined}
                         >

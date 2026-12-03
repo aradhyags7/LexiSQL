@@ -8,6 +8,7 @@ import {
   ArrowRight,
   Zap,
   Info,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { Button, Card, Chip, Select, Switch, Tooltip } from './ui';
 import { useToast } from './ui';
@@ -50,6 +51,7 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [isListening, setIsListening] = useState(false);
   const [hoveredTemplate, setHoveredTemplate] = useState<number | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const recognitionRef = useRef<any>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -159,7 +161,76 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
               paddingTop: '4px',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowAdvanced((v) => !v)}
+                aria-expanded={showAdvanced}
+              >
+                <SlidersHorizontal size={15} strokeWidth={1.75} />
+                <span>{showAdvanced ? 'Hide options' : 'Engine & RAG options'}</span>
+              </Button>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <Button
+                type="button"
+                variant={isListening ? 'danger' : 'secondary'}
+                onClick={toggleVoice}
+                aria-label={isListening ? 'Stop voice dictation' : 'Start voice dictation'}
+              >
+                {isListening ? <MicOff size={17} strokeWidth={1.75} /> : <Mic size={17} strokeWidth={1.75} />}
+                <span>{isListening ? 'Listening...' : 'Voice'}</span>
+              </Button>
+
+              <Button
+                type="button"
+                variant="primary"
+                onClick={onExecute}
+                disabled={loading || !question.trim()}
+              >
+                {loading ? (
+                  <>
+                    <Zap size={17} strokeWidth={1.75} className="spin" />
+                    <span>Searching...</span>
+                  </>
+                ) : (
+                  <>
+                    <Play size={16} strokeWidth={1.75} />
+                    <span>Search cases</span>
+                    <span
+                      className="kbd-hint"
+                      style={{
+                        background: 'rgba(255,255,255,0.18)',
+                        borderColor: 'rgba(255,255,255,0.25)',
+                        color: 'inherit',
+                        marginLeft: '2px',
+                      }}
+                    >
+                      Ctrl + Enter
+                    </span>
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+
+          {/* Collapsible Engine & RAG Options */}
+          {showAdvanced && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '14px',
+                flexWrap: 'wrap',
+                padding: '12px 14px',
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--surface-2)',
+                border: '1px solid var(--border)',
+              }}
+            >
               <Select
                 value={modelChoice}
                 onChange={(e) => setModelChoice(e.target.value)}
@@ -184,49 +255,7 @@ export const QueryConsole: React.FC<QueryConsoleProps> = ({
                 </Tooltip>
               </div>
             </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <Button
-                type="button"
-                variant={isListening ? 'danger' : 'secondary'}
-                onClick={toggleVoice}
-                aria-label={isListening ? 'Stop voice dictation' : 'Start voice dictation'}
-              >
-                {isListening ? <MicOff size={17} strokeWidth={1.75} /> : <Mic size={17} strokeWidth={1.75} />}
-                <span>{isListening ? 'Listening...' : 'Voice'}</span>
-              </Button>
-
-              <Button
-                type="button"
-                variant="primary"
-                onClick={onExecute}
-                disabled={loading || !question.trim()}
-              >
-                {loading ? (
-                  <>
-                    <Zap size={17} strokeWidth={1.75} className="spin" />
-                    <span>Running...</span>
-                  </>
-                ) : (
-                  <>
-                    <Play size={16} strokeWidth={1.75} />
-                    <span>Run query</span>
-                    <span
-                      className="kbd-hint"
-                      style={{
-                        background: 'rgba(255,255,255,0.18)',
-                        borderColor: 'rgba(255,255,255,0.25)',
-                        color: 'inherit',
-                        marginLeft: '2px',
-                      }}
-                    >
-                      Ctrl + Enter
-                    </span>
-                  </>
-                )}
-              </Button>
-            </div>
-          </div>
+          )}
 
           {/* Recent Queries */}
           {queryHistory.length > 0 && (
